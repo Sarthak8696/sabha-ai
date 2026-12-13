@@ -1,0 +1,340 @@
+<!doctype html>
+<html lang="en" data-sidebar="collapsed">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Workspace admin · Sabha AI</title>
+  <script src="/assets/admin-theme.js"></script>
+  <link rel="preload" href="/assets/bricolage-grotesque.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/assets/brand.css">
+  <link rel="stylesheet" href="/assets/admin.css">
+  <script type="module" src="/assets/admin.js"></script>
+</head>
+<body>
+  <a href="#main-content" class="skip-link">Skip to content</a>
+  <div class="app-shell">
+    <aside class="sidebar" id="workspace-sidebar" aria-label="Workspace navigation">
+      <div class="sidebar-header">
+        <a class="brand" href="/admin" aria-label="Sabha AI workspace admin" title="Workspace admin">
+          <span class="brand-mark" aria-hidden="true"><span class="waveform"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span></span>
+          <span class="brand-label" aria-hidden="true">Sabha AI<small>Workspace admin</small></span>
+        </a>
+        <button class="rail-toggle" id="rail-toggle" type="button" aria-controls="workspace-sidebar"
+                aria-expanded="false" aria-label="Expand sidebar">
+          <svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#panel"></use></svg>
+          <span class="rail-tip" aria-hidden="true">Expand sidebar</span>
+        </button>
+      </div>
+      <div id="workspace-nav" hidden>
+        <div class="workspace-switch">
+          <span class="workspace-initial" id="workspace-initial" aria-hidden="true"></span>
+          <div class="workspace-field">
+            <label class="sr-only" for="workspaces">Workspace</label>
+            <div class="select-wrap"><select id="workspaces"></select></div>
+            <small id="workspace-role"></small>
+          </div>
+          <span class="rail-tip" aria-hidden="true">Switch workspace</span>
+        </div>
+        <nav class="navigation" aria-label="Workspace sections">
+          <a href="#overview" data-panel="overview" aria-label="Dashboard" aria-current="page">
+            <svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#overview"></use></svg>
+            <span class="rail-label" aria-hidden="true">Dashboard</span>
+          </a>
+          <a href="#meetings" data-panel="meetings" aria-label="Meetings">
+            <svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#transcript"></use></svg>
+            <span class="rail-label" aria-hidden="true">Meetings</span>
+          </a>
+          <a href="#ask" data-panel="ask" aria-label="Ask Sabha AI" class="demo-only">
+            <svg class="ui-icon" aria-hidden="true"><use href="/assets/icons.svg#chat"></use></svg>
+            <span class="rail-label" aria-hidden="true">Ask Sabha AI</span>
+          </a>
+          <a href="#calendar" data-panel="calendar" aria-label="Calendar">
+            <svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#calendar"></use></svg>
+            <span class="rail-label" aria-hidden="true">Calendar</span>
+          </a>
+          <a href="#integrations" data-panel="integrations" aria-label="Integrations">
+            <svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#connectors"></use></svg>
+            <span class="rail-label" aria-hidden="true">Integrations</span>
+          </a>
+          <a href="#defaults" data-panel="defaults" aria-label="Meeting defaults">
+            <svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#sliders"></use></svg>
+            <span class="rail-label" aria-hidden="true">Meeting defaults</span>
+          </a>
+          <a href="#access" data-panel="access" aria-label="Access and SSO">
+            <svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#lock"></use></svg>
+            <span class="rail-label" aria-hidden="true">Access and SSO</span>
+          </a>
+        </nav>
+      </div>
+      <fieldset class="appearance">
+        <legend>Appearance</legend>
+        <div class="theme-switch">
+          <label title="System appearance">
+            <input class="sr-only" type="radio" name="appearance" value="system" aria-label="System appearance">
+            <svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#system"></use></svg>
+          </label>
+          <label title="Light appearance">
+            <input class="sr-only" type="radio" name="appearance" value="light" aria-label="Light appearance">
+            <svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#sun"></use></svg>
+          </label>
+          <label title="Dark appearance">
+            <input class="sr-only" type="radio" name="appearance" value="dark" aria-label="Dark appearance">
+            <svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#moon"></use></svg>
+          </label>
+        </div>
+      </fieldset>
+    </aside>
+
+    <div class="work-area">
+      <header class="toolbar">
+        <div class="location">
+          <button type="button" id="menu-toggle" class="quiet menu-toggle" aria-controls="workspace-sidebar" aria-expanded="false" aria-label="Menu" title="Menu"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#menu"></use></svg></button>
+          <span class="brand mobile-brand" aria-hidden="true"><span class="brand-mark"><span class="waveform"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span></span></span>
+          <span id="toolbar-workspace" class="toolbar-workspace">Administration</span>
+          <span id="toolbar-panel" class="toolbar-section" hidden></span>
+        </div>
+        <div class="toolbar-actions">
+          <a class="button quiet demo-room-link" href="/" aria-label="Open demo room" title="Open demo room"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#video"></use></svg><span>Open demo room</span></a>
+          <a class="button quiet demo-only" href="#ask"><svg class="ui-icon" aria-hidden="true"><use href="/assets/icons.svg#chat"></use></svg>Ask Sabha AI</a>
+          <button id="sign-out" class="quiet" type="button" hidden><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#sign-out"></use></svg><span>Sign out</span></button>
+        </div>
+      </header>
+
+      <main class="content" id="main-content" tabindex="-1">
+        <p id="admin-status" role="status" aria-live="polite"></p>
+        <section class="login" id="sign-in" aria-labelledby="login-title">
+          <div class="login-intro">
+            <span class="brand-mark" aria-hidden="true"><span class="waveform"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span></span>
+            <h1 id="login-title">Workspace admin</h1>
+            <p>Enter the access code issued by your Sabha AI operator.</p>
+            <form id="login-form">
+              <label for="access-code">Access code</label>
+              <input id="access-code" type="password" autocomplete="off" maxlength="43" spellcheck="false" required>
+              <button class="primary" type="submit"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#arrow-right"></use></svg><span id="sign-in-label">Sign in</span></button>
+              <p id="sign-in-error" class="field-error" role="alert"></p>
+            </form>
+          </div>
+        </section>
+
+        <div id="console" hidden>
+          <section id="overview" aria-labelledby="overview-title">
+            <div class="page-heading overview-heading">
+              <h1 id="overview-title" tabindex="-1"></h1>
+              <div class="toolbar-actions">
+                <button id="refresh-dashboard" type="button"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#refresh"></use></svg>Refresh</button>
+                <a class="button primary" href="#meetings"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#transcript"></use></svg>Open meeting library</a>
+              </div>
+            </div>
+
+            <dl class="dashboard-totals" aria-label="Workspace activity">
+              <div><dt>Open blockers</dt><dd id="open-blocker-total"></dd></div>
+              <div><dt>Resolved blockers</dt><dd id="resolved-blocker-total"></dd></div>
+              <div><dt>Important notes</dt><dd id="important-note-total"></dd></div>
+            </dl>
+
+            <div class="overview-grid dashboard-grid">
+              <div class="dashboard-column">
+                <section aria-labelledby="open-blockers-title">
+                  <h2 id="open-blockers-title" tabindex="-1">Open blockers</h2>
+                  <ul id="open-blocker-list" class="dashboard-list"></ul>
+                  <details id="older-blockers" class="dashboard-details" hidden>
+                    <summary>Earlier open blockers</summary>
+                    <ul id="older-blocker-list" class="dashboard-list"></ul>
+                  </details>
+                  <details id="resolved-blockers" class="dashboard-details" hidden>
+                    <summary>Recently resolved</summary>
+                    <ul id="resolved-blocker-list" class="dashboard-list"></ul>
+                  </details>
+                </section>
+                <section aria-labelledby="dependency-title">
+                  <h2 id="dependency-title" tabindex="-1">Blocker dependencies</h2>
+                  <ul id="blocker-graph" class="dashboard-list dependency-graph"></ul>
+                  <details id="link-blockers" class="dashboard-details" hidden>
+                    <summary>Link two blockers</summary>
+                    <form id="dependency-form">
+                      <div class="fields">
+                        <label>Blocked item <select name="blocker" required></select></label>
+                        <label>Waiting on <select name="prerequisite" required></select></label>
+                      </div>
+                      <button type="submit">Save dependency</button>
+                    </form>
+                  </details>
+                </section>
+              </div>
+
+              <div class="dashboard-column overview-settings">
+                <section aria-labelledby="important-notes-title">
+                  <h2 id="important-notes-title" tabindex="-1">Important notes</h2>
+                  <ul id="important-note-list" class="dashboard-list"></ul>
+                  <details id="recent-notes" class="dashboard-details" open hidden>
+                    <summary>Recent notes</summary>
+                    <ul id="recent-note-list" class="dashboard-list"></ul>
+                  </details>
+                </section>
+                <section aria-labelledby="tickets-title">
+                  <div class="panel-heading">
+                    <h2 id="tickets-title">Recent tickets</h2>
+                    <label id="ticket-connector-field" hidden><span class="sr-only">Jira connector</span><select id="ticket-connector"></select></label>
+                  </div>
+                  <p id="ticket-status" class="panel-note" role="status"></p>
+                  <ul id="recent-ticket-list" class="dashboard-list"></ul>
+                  <a id="ticket-integrations" href="#integrations" hidden>Manage integrations</a>
+                </section>
+                <section aria-labelledby="recent-title">
+                  <div class="panel-heading">
+                    <h2 id="recent-title">Recent meetings</h2>
+                    <a href="#calendar" class="inline-action"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#calendar"></use></svg>Teams calendar</a>
+                  </div>
+                  <ul id="recent-meeting-list" aria-label="Recent meeting records"></ul>
+                </section>
+              </div>
+            </div>
+
+            <details class="dashboard-details dashboard-settings">
+              <summary>Workspace settings</summary>
+              <section aria-labelledby="profile-title">
+                <div class="panel-heading"><h2 id="profile-title">Meeting defaults</h2><a href="#defaults">Edit defaults</a></div>
+                <dl class="profile">
+                  <div><dt>Meeting mode</dt><dd id="overview-mode"></dd></div>
+                  <div><dt>Agent</dt><dd id="overview-agent"></dd></div>
+                  <div><dt>Transcription</dt><dd id="overview-transcription"></dd></div>
+                  <div><dt>Spoken replies</dt><dd id="overview-voice"></dd></div>
+                </dl>
+                <p class="panel-note">The demo room uses server settings.</p>
+                <div class="workspace-links">
+                  <a href="#integrations"><span>Integrations</span><small id="connector-summary"></small><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#arrow-right"></use></svg></a>
+                  <a href="#access"><span>Access and SSO</span><small id="entra-summary"></small><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#arrow-right"></use></svg></a>
+                </div>
+              </section>
+            </details>
+          </section>
+
+          <section id="ask" aria-labelledby="ask-title" hidden>
+            <div class="page-heading"><div><h1 id="ask-title" tabindex="-1">Ask Sabha AI</h1><p>Ask about this workspace’s tickets, dependencies, or meeting updates.</p></div></div>
+            <div class="panel demo-ask-panel">
+              <div class="ask-examples" aria-label="Example questions">
+                <button type="button">What’s the status of the Checkout rollout?</button>
+                <button type="button">What is blocking Payments?</button>
+                <button type="button">What improved search latency?</button>
+                <button type="button">Who owns the support handoff?</button>
+              </div>
+              <ol id="ask-replies" aria-live="polite"></ol>
+              <form id="workspace-ask-form">
+                <label for="workspace-question">Your question</label>
+                <input id="workspace-question" type="text" maxlength="400" autocomplete="off" required>
+                <div class="form-actions"><button id="workspace-ask-submit" class="primary" type="submit">Ask Sabha AI</button>
+                  <button id="workspace-mic" type="button"><svg class="ui-icon" aria-hidden="true"><use href="/assets/icons.svg#mic"></use></svg><span>Enable mic</span></button>
+                  <span id="workspace-voice-status" class="panel-note" role="status"></span></div>
+              </form>
+              <p id="workspace-ask-error" class="field-error" role="alert"></p>
+            </div>
+          </section>
+
+          <section id="meetings" aria-labelledby="meetings-title" hidden>
+            <div class="page-heading">
+              <div><h1 id="meetings-title" tabindex="-1">Meetings</h1><p>Review transcripts, notes, and blockers from workspace meetings.</p></div>
+              <div class="toolbar-actions">
+                <button id="refresh-meetings" type="button"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#refresh"></use></svg>Refresh</button>
+                <button id="new-meeting" class="primary" type="button"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#plus"></use></svg>New browser room</button>
+              </div>
+            </div>
+            <form id="meeting-form" class="panel library-form" hidden>
+              <label>Meeting title <input name="title" maxlength="120" placeholder="Engineering standup" required></label>
+              <div class="form-actions"><button class="primary" type="submit"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#video"></use></svg>Create and open room</button><button id="cancel-meeting" type="button">Cancel</button></div>
+            </form>
+            <ul id="meeting-list" class="connector-list" aria-label="Workspace meetings"></ul>
+            <article id="meeting-record" class="panel meeting-record" aria-labelledby="record-title" hidden>
+              <div class="panel-heading record-heading">
+                <div><h2 id="record-title" tabindex="-1"></h2><p class="panel-note" id="record-meta"></p></div>
+                <div class="form-actions"><a id="record-room" class="button quiet"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#video"></use></svg>Open room</a><button id="close-record" type="button"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#arrow-left"></use></svg>Back to meetings</button></div>
+              </div>
+              <div class="record-grid">
+                <section aria-labelledby="record-transcript-title">
+                  <h3 id="record-transcript-title">Transcript</h3>
+                  <ol id="record-transcript"></ol>
+                </section>
+                <section aria-labelledby="record-notes-title">
+                  <h3 id="record-notes-title">Notes and blockers</h3>
+                  <ul id="record-notes"></ul>
+                </section>
+              </div>
+            </article>
+          </section>
+
+          <section id="calendar" aria-labelledby="calendar-title" hidden>
+            <div class="page-heading">
+              <div><h1 id="calendar-title" tabindex="-1">Calendar</h1><p>Save Microsoft Teams invitations for this workspace.</p></div>
+              <button id="new-invite" class="primary" type="button"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#plus"></use></svg>Add Teams invite</button>
+            </div>
+            <form id="invite-form" class="panel library-form" hidden>
+              <div class="fields">
+                <label>Meeting title <input name="title" maxlength="120" required></label>
+                <label>Starts at your local time <input name="starts_at" type="datetime-local" required></label>
+                <label class="full">Teams meeting link <input name="join_url" type="url" maxlength="2400" placeholder="https://teams.microsoft.com/meet/…" required></label>
+              </div>
+              <div class="form-actions"><button class="primary" type="submit"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#check"></use></svg>Save invitation</button><button id="cancel-invite" type="button">Cancel</button></div>
+            </form>
+            <ul id="invite-list" class="connector-list" aria-label="Saved Teams invitations"></ul>
+            <p class="panel-note registry-note">Saved links open Teams for you. Calendar sync and automatic attendance require a connected Teams meeting bot.</p>
+          </section>
+
+          <section id="integrations" aria-labelledby="integrations-title" hidden>
+            <div class="page-heading">
+              <div><h1 id="integrations-title" tabindex="-1">Integrations</h1><p>Register the tools available to your workspace.</p></div>
+              <button id="new-connector" class="primary" type="button"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#plus"></use></svg>Add connector</button>
+            </div>
+            <form id="connector-form" class="panel connector-form" aria-labelledby="connector-title" hidden>
+              <h2 id="connector-title">Connector draft</h2>
+              <p>An operator reviews the endpoint, tool list, and credentials before activation.</p>
+              <div class="fields">
+                <label>Name <input name="name" maxlength="32" pattern="[a-z][a-z0-9_]{0,31}" placeholder="jira" required></label>
+                <label>Adapter <input name="kind" list="adapters" maxlength="32" pattern="[a-z][a-z0-9_]{0,31}" placeholder="jira" required></label>
+                <datalist id="adapters"><option value="jira"><option value="mcp"><option value="brave"></datalist>
+                <label>Version <input name="version" maxlength="40" value="1" required></label>
+                <label>HTTPS endpoint <input name="url" type="url" maxlength="500" placeholder="https://example.com" required></label>
+                <label class="full">Description <input name="description" maxlength="300" required></label>
+                <label class="full">Allowed MCP tools, separated by commas <input name="tools" placeholder="search, get_issue"></label>
+              </div>
+              <div class="form-actions"><button type="submit" class="primary"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#check"></use></svg>Save draft</button><button id="cancel-connector" type="button">Cancel</button></div>
+            </form>
+            <ul id="connector-list" class="connector-list" aria-label="Registered connectors"></ul>
+            <p class="panel-note registry-note">Enabled connectors are available in the workspace CLI.</p>
+          </section>
+
+          <section id="defaults" aria-labelledby="defaults-title" hidden>
+            <div class="page-heading">
+              <div><h1 id="defaults-title" tabindex="-1">Meeting defaults</h1><p>Choose how Sabha AI should listen, respond, and run meetings.</p></div>
+            </div>
+            <form id="defaults-form" class="panel">
+              <h2>Providers and meeting mode</h2>
+              <div class="fields">
+                <label>Agent provider <select name="agent_provider"><option value="sarvam">Sarvam</option><option value="openai">OpenAI</option></select></label>
+                <label>Transcription provider <select name="transcription_provider"><option value="sarvam">Sarvam</option><option value="openai">OpenAI</option></select></label>
+                <label>Voice provider <select name="speech_provider"><option value="sarvam">Sarvam</option><option value="openai">OpenAI</option><option value="elevenlabs">ElevenLabs</option></select></label>
+                <label>Meeting mode <select name="meeting_mode"><option value="facilitator">Facilitator</option><option value="transcribe">Transcribe</option></select></label>
+              </div>
+              <div class="form-footer"><p class="panel-note">The demo room currently uses server settings.</p><button type="submit" class="primary"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#check"></use></svg>Save defaults</button></div>
+            </form>
+          </section>
+
+          <section id="access" aria-labelledby="access-title" hidden>
+            <div class="page-heading">
+              <div><h1 id="access-title" tabindex="-1">Access and SSO</h1><p>Review how administrators sign in and prepare Microsoft Entra ID.</p></div>
+            </div>
+            <section class="panel access-method" aria-labelledby="method-title">
+              <div><h2 id="method-title">Administrator sign-in</h2><p>Operators issue access codes that expire after eight hours.</p></div>
+              <span class="state" data-state="enabled">Active</span>
+            </section>
+            <form id="sso-form" class="panel">
+              <h2>Microsoft Entra ID</h2>
+              <p>Save your directory ID. Single sign-on requires app registration and callback verification.</p>
+              <label>Directory tenant ID <input name="entra_tenant_id" maxlength="36" placeholder="00000000-0000-0000-0000-000000000000"></label>
+              <button type="submit" class="primary"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#check"></use></svg>Save SSO draft</button>
+            </form>
+          </section>
+        </div>
+      </main>
+    </div>
+  </div>
+</body>
+</html>

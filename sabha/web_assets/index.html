@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Sabha AI · Standup room</title>
+  <link rel="preload" href="/assets/bricolage-grotesque.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/assets/brand.css">
+  <link rel="stylesheet" href="/assets/room.css">
+  <script type="module" src="/assets/room.js"></script>
+  <style>body.local-file > :not(#local-file-notice) { display: none; }</style>
+</head>
+<body>
+  <p id="local-file-notice" hidden>Open the Sabha AI server address shown in your terminal. Microphone, transcription, and replies require the running server.</p>
+  <script>
+    if (location.protocol === "file:") {
+      document.body.classList.add("local-file");
+      document.getElementById("local-file-notice").hidden = false;
+    }
+  </script>
+  <a href="#workspace" class="skip-link">Skip to meeting</a>
+  <header class="topbar">
+    <div class="identity">
+      <div class="brand"><span class="brand-mark" aria-hidden="true"><span class="waveform"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span></span> Sabha AI</div>
+      <h1 id="room-title">Standup room</h1>
+    </div>
+    <div class="top-actions">
+      <span class="room-status" id="room-status" role="status">Ready to join</span>
+      <a id="admin-link" class="admin-link" href="/admin"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#overview"></use></svg><span id="admin-link-label">Workspace admin</span></a>
+      <button type="button" id="new-room" class="secondary"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#plus"></use></svg>New room</button>
+    </div>
+  </header>
+
+  <nav class="call-bar" aria-label="Meeting controls">
+    <div class="speaker-controls">
+      <label for="speaker">Speaking as</label>
+      <div class="select-wrap"><select id="speaker" disabled></select></div>
+    </div>
+    <div class="call-controls">
+      <button type="button" id="mic" aria-pressed="false" disabled>
+        <svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#mic"></use></svg><span id="mic-label">Join with mic</span>
+      </button>
+      <button type="button" id="spoken" aria-pressed="true">
+        <svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#audio"></use></svg><span id="spoken-label">Spoken replies on</span>
+      </button>
+      <button type="button" id="play-reply" disabled>
+        <svg class="ui-icon" aria-hidden="true" focusable="false"><use id="play-symbol" href="/assets/icons.svg#play"></use></svg><span id="play-label">Play last reply</span>
+      </button>
+      <button type="button" id="panel-toggle" aria-controls="meeting-panel" aria-expanded="true">
+        <svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#panel"></use></svg> Meeting panel
+      </button>
+    </div>
+    <div class="call-end">
+      <span id="mic-state" class="mic-state" role="status">Mic off</span>
+      <button type="button" id="leave-room" class="danger" disabled><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#phone-down"></use></svg>Leave</button>
+    </div>
+  </nav>
+
+  <main class="workspace" id="workspace" tabindex="-1">
+    <section class="stage" aria-labelledby="stage-title">
+      <div class="stage-head">
+        <div class="stage-label">
+          <h2 id="stage-title">Meeting</h2>
+          <span id="people-count"></span>
+        </div>
+        <div class="meeting-setup">
+          <label for="meeting-mode" class="sr-only">Meeting mode</label>
+          <div class="select-wrap">
+            <select id="meeting-mode">
+              <option value="facilitator">Facilitator</option>
+              <option value="transcribe">Transcribe</option>
+            </select>
+          </div>
+          <button type="button" id="start-meeting" class="secondary" disabled><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#chat"></use></svg><span id="start-meeting-label">Start in chat</span></button>
+        </div>
+      </div>
+      <ul id="participants" aria-label="Participants"></ul>
+      <template id="agent-avatar">
+        <span class="brand-mark" aria-hidden="true"><span class="waveform"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span></span>
+      </template>
+      <div class="stage-footer">
+        <p id="stage-caption" class="stage-caption" role="status">Waiting to start</p>
+        <p id="capture-note" class="capture-note">The mic detects the end of each turn automatically.</p>
+      </div>
+      <p id="feedback" class="feedback" role="status"></p>
+      <p id="speech-status" class="feedback" role="status"></p>
+    </section>
+
+    <aside id="meeting-panel" class="meeting-panel" aria-label="Meeting transcript and notes">
+      <div class="tabs" role="tablist" aria-label="Meeting panel">
+        <button type="button" id="transcript-tab" role="tab" aria-selected="true" aria-controls="transcript-panel"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#transcript"></use></svg>Transcript</button>
+        <button type="button" id="notes-tab" role="tab" aria-selected="false" aria-controls="notes-panel" tabindex="-1"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#notes"></use></svg>Notes</button>
+        <button type="button" id="followups-tab" role="tab" aria-selected="false" aria-controls="followups-panel" tabindex="-1" hidden><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#chat"></use></svg><span>Follow-ups<span id="followup-count"></span></span></button>
+        <button type="button" id="people-tab" role="tab" aria-selected="false" aria-controls="people-panel" tabindex="-1"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#people"></use></svg>People</button>
+      </div>
+
+      <section id="transcript-panel" class="conversation" role="tabpanel" aria-labelledby="transcript-tab">
+        <ol id="transcript" aria-label="Transcript messages" aria-live="polite"></ol>
+        <div id="empty" class="empty">
+          <span class="empty-icon"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#transcript"></use></svg></span>
+          <p>Transcript will appear here</p>
+          <span>Join with your mic or send a message.</span>
+        </div>
+        <form id="composer">
+          <label class="sr-only" for="message">Message</label>
+          <div class="inputs">
+            <input id="message" maxlength="4000" placeholder="Message the room" autocomplete="off">
+            <button type="submit" id="send" disabled><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#send"></use></svg>Send</button>
+          </div>
+        </form>
+      </section>
+
+      <section id="notes-panel" class="summary" role="tabpanel" aria-labelledby="notes-tab" hidden>
+        <h2>Meeting notes</h2>
+        <p id="standup-state" class="standup-state">Waiting to start</p>
+        <h3>Blockers</h3>
+        <ul id="blockers"></ul>
+        <h3>Notes</h3>
+        <ul id="notes"></ul>
+      </section>
+      <section id="followups-panel" class="summary" role="tabpanel" aria-labelledby="followups-tab" hidden>
+        <h2>Follow-ups</h2>
+        <p id="followups-empty" class="followup-empty">No follow-ups yet.</p>
+        <ol id="followups" aria-label="Sabha AI follow-up messages" aria-live="polite"></ol>
+      </section>
+      <section id="people-panel" class="summary" role="tabpanel" aria-labelledby="people-tab" hidden>
+        <h2>Participants</h2>
+        <ul id="people-list"></ul>
+      </section>
+    </aside>
+  </main>
+
+
+</body>
+</html>

@@ -39,3 +39,36 @@ CREATE TABLE IF NOT EXISTS sabha_control.connectors (
     allowed_tools text[] NOT NULL DEFAULT '{}',
     PRIMARY KEY (account_id, name)
 );
+
+ALTER TABLE sabha_control.connectors
+    ADD COLUMN IF NOT EXISTS operator_approved boolean NOT NULL DEFAULT false;
+
+UPDATE sabha_control.connectors SET operator_approved = true WHERE enabled AND NOT operator_approved;
+
+CREATE TABLE IF NOT EXISTS sabha_control.workspace_settings (
+    account_id uuid PRIMARY KEY REFERENCES sabha_control.accounts(id) ON DELETE CASCADE,
+    agent_provider text NOT NULL DEFAULT 'sarvam' CHECK (agent_provider IN ('openai', 'sarvam')),
+    speech_provider text NOT NULL DEFAULT 'sarvam' CHECK (speech_provider IN ('sarvam', 'openai', 'elevenlabs')),
+    meeting_mode text NOT NULL DEFAULT 'facilitator' CHECK (meeting_mode IN ('facilitator', 'transcribe')),
+    entra_tenant_id uuid
+);
+
+ALTER TABLE sabha_control.workspace_settings
+    ALTER COLUMN agent_provider SET DEFAULT 'sarvam',
+    ADD COLUMN IF NOT EXISTS transcription_provider text NOT NULL DEFAULT 'sarvam'
+        CHECK (transcription_provider IN ('sarvam', 'openai'));
+
+CREATE TABLE IF NOT EXISTS sabha_control.admin_sessions (
+    token_hash bytea PRIMARY KEY,
+    user_id uuid NOT NULL REFERENCES sabha_control.users(id) ON DELETE CASCADE,
+    expires_at timestamptz NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS sabha_control.teams_invites (
+    id uuid PRIMARY KEY,
+    account_id uuid NOT NULL REFERENCES sabha_control.accounts(id) ON DELETE CASCADE,
+    title text NOT NULL,
+    starts_at timestamptz NOT NULL,
+    join_url text NOT NULL,
+    UNIQUE (account_id, starts_at, join_url)
+);

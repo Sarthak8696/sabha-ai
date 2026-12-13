@@ -8,8 +8,8 @@ from typing import Protocol
 from urllib.parse import urlsplit
 
 from sabha.agent import Tool
-from sabha.connectors import Jira, WebSearch
-from sabha.mcp import McpConnector
+from sabha.connectors.mcp import McpConnector
+from sabha.connectors.native import Jira, WebSearch
 
 
 class Connector(Protocol):

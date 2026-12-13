@@ -6,11 +6,11 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from sabha.agent import Agent, Context, ToolBudgetExceeded
-from sabha.connectors import Jira, WebSearch
-from sabha.mcp import McpConnector
-from sabha.registry import ConnectorRegistration, ConnectorRegistry, load_connectors
-from sabha.standup import Standup
-from sabha.storage import AgentMemory, ProductStore
+from sabha.connectors.mcp import McpConnector
+from sabha.connectors.native import Jira, WebSearch
+from sabha.connectors.registry import ConnectorRegistration, ConnectorRegistry, load_connectors
+from sabha.skills.standup import Standup
+from sabha.storage.local import AgentMemory, ProductStore
 
 
 def call(name, **arguments):
@@ -34,7 +34,7 @@ class FoundationTests(unittest.TestCase):
         model = ScriptedModel(call("delegate", task="Research"), call("web_search", query="Topic"),
                               {"content": "Research complete"}, call("missing"),
                               {"content": "Parent complete"})
-        with patch("sabha.connectors.request_json", return_value={"web": {"results": []}}):
+        with patch("sabha.connectors.native.request_json", return_value={"web": {"results": []}}):
             registry = ConnectorRegistry()
             registry.register(ConnectorRegistration("web", "Public search", "1", "https://search.example", "brave", True),
                               WebSearch("test"))
@@ -82,7 +82,7 @@ class FoundationTests(unittest.TestCase):
 
     def test_jira_uses_read_only_endpoints(self):
         jira = Jira("https://example.atlassian.net", "test@example.com", "token")
-        with patch("sabha.connectors.request_json", return_value={}) as request:
+        with patch("sabha.connectors.native.request_json", return_value={}) as request:
             jira.issue(None, "DEMO-42")
             self.assertIn("/rest/api/3/issue/DEMO-42?", request.call_args.args[0])
             jira.search(None, "project = DEMO", "cursor")
@@ -133,7 +133,7 @@ class FoundationTests(unittest.TestCase):
     def test_custom_connector_factory_is_loaded_from_runtime_configuration(self):
         entry = {"name": "status", "description": "Service status", "version": "1",
                  "url": "https://example.com", "kind": "status_api", "enabled": True}
-        with patch("sabha.registry.importlib.import_module") as import_module:
+        with patch("sabha.connectors.registry.importlib.import_module") as import_module:
             factory = import_module.return_value.build
             factory.return_value = WebSearch("test")
             registry = load_connectors([entry], {"SABHA_CONNECTOR_FACTORIES": "status_api=example:build"})

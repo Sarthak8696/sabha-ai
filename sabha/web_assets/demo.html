@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Sabha AI · Launch review demo</title>
+  <link rel="stylesheet" href="/assets/brand.css">
+  <link rel="stylesheet" href="/assets/demo.css">
+  <script type="module" src="/assets/demo.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to demo</a>
+  <header class="masthead">
+    <a class="brand" href="/" aria-label="Sabha AI demo home">
+      <span class="brand-mark" aria-hidden="true"><span class="waveform"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span></span>
+      Sabha AI
+    </a>
+    <span class="environment">Fictional workspace</span>
+  </header>
+  <main id="main">
+    <section id="intro" class="intro">
+      <p class="section-label">Interactive demo</p>
+      <h1>After the meeting</h1>
+      <p>Two launch tasks are blocked. Close the meeting, clear either dependency, and see what Sabha AI follows up on.</p>
+      <button id="start-demo" class="action" type="button" disabled>Start the demo <span aria-hidden="true">↗</span></button>
+    </section>
+
+    <section id="run" hidden>
+      <nav id="views" aria-label="Demo views">
+        <a data-view="meeting">Meeting</a>
+        <a data-view="board">Release board</a>
+        <a data-view="followups">Follow-ups</a>
+      </nav>
+      <div class="scene">
+        <div class="workspace">
+          <section id="meeting" hidden>
+            <h1 tabindex="-1">Launch review</h1>
+            <p class="lede">These two blockers came up before the meeting ended.</p>
+            <div class="voice-slot"></div>
+            <ol id="meeting-sources" class="record"></ol>
+            <a id="open-release-board" class="action" target="_blank" rel="noopener">Open release board <span aria-hidden="true">↗</span></a>
+            <p class="hint">The board opens in another tab. Close this meeting tab before clearing a dependency there.</p>
+          </section>
+
+          <section id="board" hidden>
+            <h1 tabindex="-1">Release board</h1>
+            <p class="lede">Choose a dependency to mark resolved. Sabha AI checks which work it was holding up.</p>
+            <ul id="release-board" class="record"></ul>
+            <a id="open-followups" class="action">Open follow-ups <span aria-hidden="true">→</span></a>
+          </section>
+
+          <section id="followups" hidden>
+            <h1 tabindex="-1">Follow-ups</h1>
+            <p class="lede">Updates saved by Sabha AI after the meeting.</p>
+            <p id="followup-status" class="feedback" role="status"></p>
+            <ol id="followup-list" class="record"></ol>
+            <div class="voice-slot"></div>
+          </section>
+        </div>
+
+        <aside class="launch-status" aria-labelledby="status-heading">
+          <h2 id="status-heading">Work waiting to move</h2>
+          <ul id="task-status" class="record"></ul>
+        </aside>
+      </div>
+    </section>
+    <section id="demo-voice" class="voice-panel" aria-labelledby="demo-voice-title" hidden>
+      <div class="voice-header">
+        <div>
+          <h2 id="demo-voice-title">Talk to Sabha AI</h2>
+          <p id="demo-voice-prompt" class="voice-prompt"></p>
+        </div>
+        <button id="demo-mic" class="control" type="button" aria-pressed="false">
+          <svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#mic"></use></svg>
+          <span id="demo-mic-label">Turn on mic</span>
+        </button>
+      </div>
+      <p id="demo-voice-status" class="voice-status" role="status">Mic off</p>
+      <p id="demo-voice-error" class="error" role="alert" hidden></p>
+      <ol id="demo-voice-turns" class="voice-turns" aria-label="Conversation with Sabha AI" aria-live="polite"></ol>
+      <form id="demo-ask-form" class="voice-form">
+        <label for="demo-question">Or type your question</label>
+        <div>
+          <input id="demo-question" maxlength="400" type="text" autocomplete="off" required>
+          <button id="demo-ask" class="voice-replay" type="submit">Ask</button>
+        </div>
+      </form>
+    </section>
+    <p id="error" class="error" role="alert" hidden></p>
+  </main>
+</body>
+</html>

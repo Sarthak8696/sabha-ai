@@ -1,0 +1,65 @@
+name: Verify and package
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: sabha_test
+          POSTGRES_USER: sabha_test
+          POSTGRES_PASSWORD: local-test-only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U sabha_test -d sabha_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      SABHA_TEST_CONTROL_DSN: postgresql://sabha_test:local-test-only@localhost:5432/sabha_test
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+      - name: Install dependencies
+        run: python -m pip install -e '.[web,test,postgres]' pytest
+      - name: Test Python workflows
+        run: python -m pytest -q
+      - name: Test browser turn detection
+        run: node --test tests/turn-detection.test.mjs
+
+  release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+      - name: Publish runnable snapshot
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          artifact="sabha-ai-${RELEASE_TAG}.zip"
+          git archive --format=zip --prefix=sabha-ai/ --output="$artifact" HEAD
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "$artifact" --clobber
+          else
+            gh release create "$RELEASE_TAG" "$artifact" --verify-tag --title "Sabha AI $RELEASE_TAG" --notes-file docs/runnable-release.md
+          fi

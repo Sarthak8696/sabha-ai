@@ -1,0 +1,114 @@
+@font-face {
+  font-family: "Bricolage Grotesque";
+  src: url("/assets/bricolage-grotesque.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 200 800;
+  font-display: swap;
+}
+
+:root {
+  --display-font: "Bricolage Grotesque", system-ui, sans-serif;
+  --ui-font: system-ui, sans-serif;
+  --canvas: #f6f2e9;
+  --paper: #fffdf8;
+  --field: #fffdf8;
+  --inset: #f0eae1;
+  --border: #dbd0c7;
+  --control-border: #918188;
+  --ink: #2b232a;
+  --muted: #62555e;
+  --accent: #663954;
+  --selected: #f1e3ec;
+  --action: #edc36c;
+  --on-action: #2d200f;
+  --action-hover: #f5d38a;
+  --action-border: #826123;
+  --action-glow: 0 0 .85rem .1rem #bd812c38;
+  --success: #315841;
+  --success-surface: #e7efe3;
+  --error: #982d35;
+  --shadow: 0 16px 48px #412d3b13;
+  --rail: #291f2d;
+  --rail-card: #382b3d;
+  --rail-ink: #fcf2f7;
+  --rail-muted: #d0bfcb;
+  --rail-border: #5c495a;
+  --rail-active: #49354b;
+  --signature: #e4b5cc;
+  --signature-center: #c88fac;
+  --signature-focus: #f8cbdc;
+  --surface-radius: 1rem;
+  --control-radius: .6rem;
+}
+
+:root[data-theme="dark"] {
+  --canvas: #19171c;
+  --paper: #26232a;
+  --field: #211e25;
+  --inset: #302933;
+  --border: #453c48;
+  --control-border: #847387;
+  --ink: #faf1f7;
+  --muted: #c7b9c6;
+  --accent: #ecc1e0;
+  --selected: #3d2c3d;
+  --action-border: var(--action);
+  --action-glow: 0 0 .85rem .1rem #edc36c4a;
+  --success: #bce1c3;
+  --success-surface: #26382c;
+  --error: #ffb4b3;
+  --shadow: 0 16px 48px #0003;
+}
+
+.brand { font-family: var(--display-font); }
+.ui-icon {
+  display: block;
+  width: 1.0625rem;
+  height: 1.0625rem;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.65;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.brand-mark {
+  position: relative;
+  display: block;
+  flex: none;
+  width: 2.45rem;
+  height: 2.45rem;
+  border-radius: .62rem;
+  background: #32272f;
+  color: var(--signature);
+  --wave-center: var(--signature-center);
+}
+.brand-mark::before, .brand-mark::after {
+  content: "";
+  position: absolute;
+  inset: 12%;
+  border: 1px solid #775e70;
+  border-radius: 50%;
+}
+.brand-mark::after { inset: 21%; border-color: #5d4858; }
+.waveform { position: absolute; inset: 23%; display: flex; justify-content: center; align-items: center; gap: 6%; }
+.waveform i { flex: 0 0 5%; height: 22%; border-radius: 2rem; background: currentColor; }
+.waveform i:nth-child(2), .waveform i:nth-child(6) { height: 38%; }
+.waveform i:nth-child(3), .waveform i:nth-child(5) { height: 56%; }
+.waveform i:nth-child(4) { height: 77%; background: var(--wave-center, var(--signature-center)); }
+
+@keyframes brand-wave-in {
+  0% { transform: scaleY(.5); }
+  42% { transform: scaleY(1.24); }
+  72% { transform: scaleY(.82); }
+  100% { transform: scaleY(1); }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .brand > .brand-mark .waveform i { animation: brand-wave-in 850ms ease-in-out backwards; }
+  .brand > .brand-mark .waveform i:nth-child(2),
+  .brand > .brand-mark .waveform i:nth-child(6) { animation-delay: 55ms; }
+  .brand > .brand-mark .waveform i:nth-child(3),
+  .brand > .brand-mark .waveform i:nth-child(5) { animation-delay: 110ms; }
+  .brand > .brand-mark .waveform i:nth-child(4) { animation-delay: 165ms; }
+}

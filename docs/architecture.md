@@ -1,0 +1,501 @@
+# Sabha AI architecture
+
+Sabha AI is a Python 3.11+ application. The browser room accepts speech and chat. The CLI runs a single turn with optional connector tools. An admin portal and an operator CLI manage workspace configuration in Postgres. The agent and standup skill are reused by the meeting room and agent CLI, which use different stores and rules for when to respond.
+
+The [voice architecture research](voice-architecture-research.md) records the December 10 baseline and remaining streaming proposals. The current blocker worker and playback path are described below. Verification is tracked in the [design checklist](design-checklist.md).
+
+## 1. Components and boundaries
+
+```mermaid
+flowchart TB
+    subgraph Client["Browser tab"]
+        UI["room.js · roster, transcript, controls"]
+        Portal["admin.js and admin-meetings.js · workspace overview, recent records, and settings"]
+        DashboardUI["admin-dashboard.js · blockers, notes, dependencies, tickets"]
+        DemoVoiceUI["demo-voice.js · opt-in mic and read-only questions"]
+        Brand["brand.css and icons.svg · shared colors, typography, waveform, and icons"]
+        Appearance["Theme and sidebar preferences · localStorage"]
+        Capture["AudioWorklet · PCM frames"]
+        VAD["SpeechTurns · speech onset, pause detection, WAV encoding"]
+        Player["reply-playback.mjs · streamed MP3 or Web Audio fallback"]
+        Capture --> VAD --> UI
+        UI --> Player
+        VAD --> DemoVoiceUI --> Player
+        Portal --- Appearance
+        Portal --> DashboardUI
+        UI --- Brand --- Portal
+    end
+
+    subgraph App["Python process"]
+        API["web.py · FastAPI / Uvicorn"]
+        Demo["demo.py · isolated seeded workspace and live room"]
+        DemoWorkspace["demo_workspace.py · fictional tickets and workspace API"]
+        DemoVoice["demo_voice.py · grounded questions and scoped playback"]
+        Meeting["meeting.py · meeting modes, timed events, and turn processing"]
+        Worker["followups.py · extraction and due review worker"]
+        Dependencies["dependency_followups.py · workspace graph and resolution publisher"]
+        Extract["blocker_extraction.py · semantic findings and source validation"]
+        CLI["__main__.py · one CLI turn"]
+        Admin["admin.py · workspace HTTP routes"]
+        Dashboard["storage/dashboard.py · workspace follow-up state"]
+        Jira["Jira adapter · read-only recent issue search"]
+        Ops["control_plane.py · operator commands"]
+        Agent["agent.py · model and tool loop"]
+        Skills["skills · standup, meeting notes, scratchpad"]
+        Registry["connectors · factories, allowlists, names"]
+        Speech["providers/speech.py · speech HTTP adapters"]
+        TurnModel["providers/turn.py · Smart Turn v3.2 on CPU"]
+        Chat["providers/chat.py · chat HTTP adapters"]
+        API --> Meeting
+        API --> Admin
+        Admin --> Dashboard
+        Admin --> Jira
+        API --> Speech
+        API --> TurnModel
+        Demo --> DemoVoice
+        Demo --> DemoWorkspace
+        DemoVoice --> TurnModel
+        DemoVoice --> Speech
+        DemoVoice --> Chat
+        Meeting --> Chat
+        Meeting --> Agent
+        CLI --> Agent
+        CLI --> Speech
+        CLI --> Registry
+        Registry --> Agent
+        Agent --> Skills
+        Agent --> Chat
+    end
+
+    subgraph Data["Persistence"]
+        Rooms[("Room repository · SQLite or Postgres")]
+        DemoRooms[("Isolated workspace demo database")]
+        CLIStore[("CLI state and memory · SQLite")]
+        Control[("Memberships, settings, sessions, and connectors · Postgres")]
+    end
+
+    UI -->|"HTTP + JSON or audio WAV"| API
+    API -->|"Server-Timing phase durations"| UI
+    Portal -->|"JSON + HttpOnly session"| API
+    DashboardUI -->|"Follow-up data and actions"| API
+    VAD <-->|"Pause candidate WAV and completion decision"| API
+    API -->|"MP3 chunks or speech error"| Player
+    VAD -->|"Speech onset stops playback"| Player
+    Meeting --> Rooms
+    Meeting -->|"Enqueue finalized turn"| Worker
+    Worker <-->|"Pending turns, blockers, and deliveries"| Rooms
+    Worker --> Extract --> Chat
+    Rooms -->|"Delivered follow-ups"| API
+    Dashboard -->|"Workspace blocker graph and resolution markers"| Dependencies
+    Worker --> Dependencies
+    Dependencies -->|"Evidence-linked deliveries"| Rooms
+    Demo -->|"Same room repository and markers"| DemoRooms
+    DashboardUI <-->|"Fictional dashboard and ticket reads"| DemoWorkspace
+    DemoWorkspace --> DemoRooms
+    Demo -->|"Run-scoped browser room routes"| API
+    Demo -->|"Background tick, dependency publication only"| Dependencies
+    DemoVoiceUI <-->|"Finalized WAV or typed question, answer and sources"| DemoVoice
+    DemoVoice <-->|"Demo state, voice usage and reply IDs"| DemoRooms
+    Skills --> Rooms
+    Skills --> CLIStore
+    CLI --> CLIStore
+    CLI --> Control
+    Admin --> Control
+    Admin -->|"Create and review workspace meeting records"| Rooms
+    Dashboard -->|"Source-linked notes, resolution, pinning, and blocker links"| Rooms
+    Jira --> JiraCloud["Jira Cloud issue search"]
+    Ops --> Control
+    Chat --> LLM["Sarvam chat · OpenAI override"]
+    Speech --> STT["Saaras transcription · OpenAI override"]
+    Speech --> TTS["Sarvam Bulbul, OpenAI speech, or ElevenLabs"]
+    Registry --> Ext["Jira Cloud, Brave, or MCP servers"]
+
+    classDef execution fill:#dcf3e9,stroke:#256253,color:#12251f
+    classDef persistence fill:#e9effc,stroke:#4b61a3,color:#14213e
+    class Meeting,Agent,Skills execution
+    class Rooms,CLIStore,Control persistence
+```
+
+| Component | What it owns |
+|---|---|
+| [Browser assets](../sabha/web_assets/) | The browser room uses a top call toolbar, participant gallery, and a meeting panel. The admin home shows blockers, notes, dependencies, recent Jira tickets, and up to three meeting records. A dashboard source link opens the meeting record and focuses the linked transcript entry. Both screens share brand tokens, the waveform mark, and a same-origin SVG sprite. The admin stores appearance and desktop sidebar preferences in localStorage. The room uses the dark palette. The HTML and unversioned assets require browser cache revalidation, and assets return `304` when their ETag matches. |
+| [FastAPI entry point](../sabha/web.py) | HTTP request validation, temporary audio files, provider configuration, and response streaming. Uvicorn runs the app. |
+| [Admin API](../sabha/admin.py) | Issues secure cookies from operator-provisioned access codes, checks owner/admin membership, validates drafts, and edits tenant settings through the control plane. |
+| [Meeting workflow](../sabha/meeting.py) | Meeting startup, roster selection, silence events, intent classification, tool selection, and committing each room turn. It has no FastAPI dependency. |
+| [Blocker follow-ups](../sabha/followups.py) | An opt-in server worker extracts blocker changes from finalized participant turns, reviews open blockers when due, and records in-app follow-ups. Model output needs an exact transcript excerpt and can resolve only known local blocker IDs. |
+| [Dependency publication](../sabha/storage/dependency_followups.py) | Observes workspace blocker graph resolution, rechecks all current prerequisites and targets under room locks, and records one evidence-linked update per downstream blocker. |
+| [Workspace demo](../sabha/demo.py) | Loads the shared dashboard with fictional workspace records in a separate SQLite database. It mounts the live meeting routes with run-scoped access and runs the dependency publisher. Ask Sabha AI reads seeded tickets, persisted state, and recent meeting utterances. |
+| [Agent runtime](../sabha/agent.py) | The model contract, tool schemas, dispatch, result feedback, shared tool budget, and optional delegation. |
+| [Skills](../sabha/skills/) | Python classes that expose tools. Standup owns turn order. Meeting notes and the scratchpad own different kinds of saved context. |
+| [Providers](../sabha/providers/) | Chat and audio HTTP calls. Chat adapters share a Chat Completions request format. The application holds provider keys server-side. |
+| [Connectors](../sabha/connectors/) | Build and register external tools for the CLI. Each connector can be enabled independently. |
+| [Storage](../sabha/storage/) | SQLite and Postgres repositories. The two room backends share the same repository interface. |
+
+`pyproject.toml` keeps FastAPI, Uvicorn, and Smart Turn dependencies in the `web` extra, Psycopg in `postgres`, and the MCP SDK in `mcp`. The base CLI uses Python's standard library for HTTP and SQLite. Its optional macOS audio mode uses FFmpeg for recording and either `ffplay` or `afplay` for playback.
+
+## 2. From a spoken turn to the next reply
+
+| Room mode | What starts it | Who has the floor |
+|---|---|---|
+| Facilitator | A successful **Join with mic** or **Start meeting** submits the selected present participant IDs. The server starts the standup and saves an opening that names the first speaker. | Sabha AI hands off using the roster. If a participant stays quiet, it calls the next pending person. It continues until all present participants have given an update or someone ends the round. |
+| Transcribe | The same start action saves the room mode, without creating a standup or opening reply. | A human leads. Sabha AI stores finalized utterances and can save clear blockers, decisions, and actions through the note tool. It suppresses public replies and playback. |
+
+The demo roster contains two selectable roles and attendance is set manually before kickoff. The backend uses those IDs for validation and turn order. There is no participant discovery, shared-mic attribution, or synchronized multi-user room yet. The selected mode is fixed after start. Use a new room for a different mode. Rooms created before mode selection can still use the reactive, spoken or typed standup command.
+
+The browser's **Leave** action stops the local microphone, playback, and quiet timer, and discards audio turns that have yet to be sent. The transcript stays in the room. An in-flight request can still complete. Reopen the room from its address to read the same transcript and follow-ups.
+
+```mermaid
+sequenceDiagram
+    participant B as Browser
+    participant W as FastAPI
+    participant T as Smart Turn
+    participant S as Speech providers
+    participant M as Meeting workflow
+    participant A as Agent
+    participant L as Chat model
+    participant D as Room database
+
+    alt Microphone turn
+        B->>B: Collect local PCM frames until a short pause
+        B->>W: POST up to eight seconds of recent audio for turn detection
+        W->>T: Score completion on the room server
+        T-->>W: Completion probability
+        W-->>B: Completed or keep listening
+        B->>B: Submit on confident completion or five seconds of quiet
+        B->>W: POST audio with room, participant, and event IDs
+        W->>W: Validate request and write temporary audio
+        W->>S: Saaras transcribes the completed audio by default
+        S-->>W: Final transcript text
+    else Typed turn
+        B->>W: POST message with participant ID, event ID, and text
+    end
+    W->>M: Process finalized text and load room mode
+    M->>D: Lock room, resolve speaker, check event ID
+    alt Event already recorded
+        D-->>M: Existing snapshot
+    else New event
+        M->>D: Stage transcript entry
+        opt Proactive follow-ups enabled
+            M->>D: Enqueue extraction and commit transcript before the reply model
+        end
+        alt Transcribe mode
+            M->>A: Extract important notes with the note tool
+            A->>D: Save clear decisions, blockers, or actions
+        else Facilitator or reactive room
+            M->>L: Classify latest utterance using recent context
+            L-->>M: Intent label
+          opt Addressed request or standup action
+            M->>A: Pass utterance, history, state, and allowed tools
+            loop Until final text or tool budget exhausted
+                A->>L: Send messages and available tools
+                alt Tool calls
+                    L-->>A: Tool names and arguments
+                    A->>D: Read or change state through selected skills
+                else Final answer
+                    L-->>A: Text with no tool calls
+                end
+            end
+            A-->>M: Final reply
+            M->>D: Stage assistant message when there is a reply
+          end
+        end
+        M->>D: Commit the turn and its skill effects
+    end
+    W-->>B: Room snapshot
+    opt New reply and spoken replies enabled
+        B->>W: GET speech for the saved assistant message
+        W->>S: Open a Sarvam Bulbul audio stream
+        S-->>W: Audio chunks
+        W-->>B: Send MP3 or an actionable speech error
+        B->>B: Start playback from buffered MP3 chunks where supported
+        opt Participant begins speaking
+            B->>B: Stop playback and abort the old speech request
+        end
+    end
+```
+
+### Capture and playback
+
+1. **Join with mic.** The browser requests permission with `getUserMedia`, enables echo cancellation and noise suppression, and sends one channel into the audio worklet. The worklet emits 40 ms PCM frames. The page stays in listening mode between turns.
+2. **Detect the end of the turn.** `SpeechTurns` uses frame amplitude to find the start of speech and keeps up to eight lead-in frames. After 800 ms of quiet, it sends up to the last eight seconds of the utterance, including a 160 ms audio tail, to the room server. Smart Turn v3.2 analyzes that audio with a Whisper feature extractor and ONNX Runtime. A score of at least 0.7 ends the turn. Resuming speech invalidates the pending decision. The browser submits after five seconds of quiet if the model is uncertain or unavailable. The candidate endpoint does not persist audio or forward it to a provider. The model weights are cached on first use. The full turn has no fixed duration cutoff.
+3. **Identify the source and upload.** The browser captures the participant selected in **Speaking as** when speech begins. It encodes the completed audio as mono 16 kHz WAV and sends one request per turn. Uploads from the tab are handled in order, with up to six waiting turns. In this demo the selected role supplies the name. There is no voice identification or separate stream per person.
+4. **Transcribe.** FastAPI validates the media type and streams the upload to a temporary file. By default Sarvam Saaras v4 transcribes the spoken language. The adapter splits WAVs into chunks of up to 30 seconds for Sarvam's REST limit and joins the results as one turn. The 4 MiB upload limit still applies to other audio formats. Only final text is added to the transcript. Streaming recognition and partial captions are planned.
+5. **Play the saved reply.** A join, start, or send gesture unlocks audio. The browser fetches speech by room and assistant message ID. On browsers with MP3 MediaSource support, it buffers and plays chunks as FastAPI relays them from the text-to-speech provider. Other browsers download and decode the clip through Web Audio. The server synthesizes up to 3,500 characters. The mic keeps processing echo-cancelled input during playback. Detected speech onset stops playback, cancels its upstream request, and suppresses audio for a reply that became stale while the new turn started. The stage displays playback and provider errors and **Play last reply** retries the latest response.
+
+### Provider selection
+
+| Stage | Default today | How it is configured |
+|---|---|---|
+| Browser turn detection | Smart Turn v3.2 on the room server, with a local silence fallback | `SABHA_SMART_TURN_MODEL` selects a local ONNX file. Otherwise the server caches the pinned model checkpoint from Hugging Face. |
+| Speech-to-text | Sarvam `saaras:v4` with language detection | `SARVAM_STT_MODEL` and `SARVAM_STT_LANGUAGE` override the defaults. Use `SABHA_STT_PROVIDER=openai` in the browser or `--stt openai` in the CLI for `gpt-4o-mini-transcribe`. |
+| Intent and agent loop | Sarvam `sarvam-105b-conversations` | `SABHA_AGENT_PROVIDER=openai` selects OpenAI in the browser. `OPENAI_MODEL` and `SARVAM_MODEL` select the model. The CLI uses `--agent-provider` and `--agent-model`. |
+| Text-to-speech | Sarvam `bulbul:v4-flash`, `zarina_en_conversation`, Indian English, pace `1.0`, temperature `0.6` | `SARVAM_API_KEY`, optional `SARVAM_SPEAKER`, `SARVAM_LANGUAGE`, `SARVAM_TTS_PACE` (0.5–2), and `SARVAM_TTS_TEMPERATURE` (0.01–1). The CLI and browser use the same env configuration. Use `SABHA_TTS_PROVIDER=openai` for OpenAI `gpt-4o-mini-tts` or `elevenlabs` for ElevenLabs. ElevenLabs takes `ELEVENLABS_API_KEY`, `ELEVENLABS_VOICE_ID`, and an optional `ELEVENLABS_MODEL` (Flash v2.5 by default). |
+
+**Where latency comes from.** The browser waits for a short pause and a Smart Turn decision, then uploads and transcribes. Intent classification takes one chat-model request. An actionable turn takes at least one further request, and each tool batch adds a model round trip. Synthesis starts after the text reply is saved. The streaming player can begin before the full clip arrives. Ordinary discussion needs the intent decision only for its immediate reply path. Ambient blocker extraction runs separately when enabled.
+
+Voice rehearsal measures successful transcription, intent classification, tools and reply, and total meeting processing through the audio response's `Server-Timing` header. The speech response reports time until upstream TTS headers. With the `voiceTiming=1` query parameter, the browser logs the last voiced frame to playback start, intermediate intervals, and turn outcome. The start event is a browser measurement. Physical output and echo still need testing on speakers and headphones. The trace contains event IDs and timing metadata and stays in the browser console.
+
+**The facilitator's silence timer is separate from speech detection.** After kickoff, the browser waits five seconds while the mic is enabled and nobody is speaking. It also waits for pending turns and assistant playback to finish. Speech onset cancels the timer. The browser sends the latest transcript position with its silence event so the server can reject a stale or duplicate event. The standup skill defers the current speaker and calls on the next pending participant. Once everyone still outstanding has been prompted, it pauses the round and waits for missing updates. This timer runs in the open browser tab.
+
+### Proactive blocker follow-ups
+
+```mermaid
+sequenceDiagram
+    participant B as Browser room
+    participant A as FastAPI and meeting workflow
+    participant D as Room database
+    participant W as Follow-up worker
+    participant M as Configured chat model
+    B->>A: Final typed or spoken turn
+    A->>D: Commit transcript and extraction job together
+    W->>D: Load next unfinished turn and open blockers from that room
+    W->>M: Extract and verify new or explicitly resolved blockers
+    M-->>W: Verified findings with source excerpts
+    W->>D: Save notes, blocker state, and due time
+    Note over W,D: Worker ticks with no browser connected
+    W->>D: Recheck due blocker and workspace resolution marker
+    W->>D: Persist one follow-up with its source or suppress a resolved blocker
+    B->>A: Reopen room or poll follow-ups while visible
+    A->>D: Read authorized room follow-ups and notes
+    A-->>B: Follow-up message and transcript link
+```
+
+Set `SABHA_BLOCKER_FOLLOWUP_SECONDS` to a positive review interval to enable the worker for the deployment. Zero or an unset value disables capture of new follow-ups and processing of queued ones. Existing deliveries remain readable. FastAPI starts the worker during its lifespan. It reads and writes `followup_turns` and `blocker_followups` in the room database. The due time starts at transcript capture. Source-only model reads run outside room write transactions, with bounded retries and earlier turns processed first in each room. The worker checks pending turns before delivery, so explicit resolutions captured during an outage can suppress it. Concurrent workers can repeat an extraction read. Short locked commits and stable room, event, and note keys ensure one stored delivery.
+
+Extraction uses the six preceding participant turns and the room's recorded open blockers as context. Proposed openings and closures require a verbatim excerpt from the latest turn. When there are candidates, a separate model pass checks that they describe current obstacles or completed resolutions. This stays off the immediate voice response path.
+
+New blockers appear as normal meeting notes and on the workspace dashboard. The worker consults the dashboard's resolved marker at delivery, and an explicit transcript resolution updates that marker in workspace rooms. Follow-ups are in-app text linked to the source utterance. They remain separate from the live transcript and never take the floor in Transcribe mode. Workspace room reads use the existing admin-session membership check. Demo rooms use their existing unlisted room URLs. The worker catches up when the server restarts with the same room database and follow-ups enabled.
+
+### Dependency-change follow-ups
+
+The worker also checks workspace graph changes. It considers open downstream blockers linked to one or more upstream blockers with transcript sources in the same workspace. When all current upstream resolution markers are set, it stores one update keyed by workspace and downstream blocker. It keeps the downstream blocker open and asks the speaker to confirm whether work can resume. The message retains the original excerpt, evidence for each prerequisite, and the timestamp of each resolution. A prerequisite reopened before the worker commits keeps it quiet. Publication uses the persisted graph and markers and requires no model call.
+
+```mermaid
+sequenceDiagram
+    participant U as Workspace admin or demo visitor
+    participant B as Dashboard repository
+    participant D as Room database
+    participant W as Dependency publisher
+    participant R as Follow-ups panel
+    U->>B: Mark upstream blocker resolved
+    B->>D: Commit a workspace-scoped marker
+    Note over W,D: Background tick with meeting tab closed
+    W->>D: Read and lock target and prerequisite rooms
+    W->>D: Recheck active edges, upstream markers and downstream status
+    W->>D: Insert one message with both sources
+    R->>D: Read original room follow-ups
+    D-->>R: Follow-up and links to meeting and prerequisite sources
+```
+
+The standalone `sabha.demo:app` creates an independent SQLite workspace per run in a separate demo database. It opens the shared admin dashboard in a demo configuration with seeded meeting records, blockers, pinned notes, and fictional tickets. The dashboard resolves blockers through `WorkspaceDashboard.mark`. Ticket readiness reflects the current dependency markers. The background publisher reads the same markers. **Open demo room** enters the normal meeting interface using the run ID to scope every room read and write. The private product admin and its Postgres control plane remain part of `sabha.web:app`. [Workspace demo](demo-walkthrough.md)
+
+### Speaking to the workspace demo
+
+```mermaid
+sequenceDiagram
+    participant B as Demo browser
+    participant V as Demo voice API
+    participant S as Speech provider
+    participant D as Isolated demo database
+    participant M as Configured chat model
+    B->>V: Send pause probe and finalized WAV
+    V->>D: Reserve voice usage for this run
+    V->>S: Transcribe recorded question
+    S-->>V: Question text
+    V->>D: Read tickets, current blockers, approvals, and recent speaker updates
+    V->>M: Ask with the current structured state
+    M-->>V: Short answer and source IDs
+    V->>D: Save answer under scoped reply ID
+    V-->>B: Transcript, answer, sources and speech URL
+    B->>V: Request this reply's audio
+    V->>S: Synthesize after reserving playback usage
+    S-->>B: MP3 chunks relayed by the voice API
+```
+
+`SABHA_DEMO_VOICE=1` and configured server credentials enable the dashboard's **Ask Sabha AI** view. The browser reuses Smart Turn and interruptible playback from the room. The question path receives the current run's tickets and approvals, the dependency graph, and recent human transcript entries. It validates model-returned source IDs before displaying ticket and meeting links. For a status question routed to a task ready for verification, the server reports the recorded state and ticket verification step. The workspace dashboard owns approval writes. The demo saves reply text for playback and discards temporary audio after transcription. Per-run limits and the optional deployment-wide daily limit apply to the Q&A. Live room requests also reserve units against the deployment-wide budget. [Public deployment](demo-deployment.md)
+
+## 3. Intent, tools, and standup state
+
+**Classification is separate from execution.** The model sees the latest utterance, the last six transcript entries, whether a standup is active, and who is up next. It also gets a signal when the current participant is speaking immediately after an assistant reply to their previous turn. It returns one label. Both **Sabha** and **Sabha AI** are accepted when someone addresses the assistant. The next request after an acknowledgement can omit the name. The prompt distinguishes a direct address from a quote or incidental mention. The routing code uses the returned label rather than matching the user's words against trigger phrases.
+
+| Intent label | What the browser runs |
+|---|---|
+| `listen` or an unrecognized label | Save the utterance and return the room. |
+| `addressed` | Run the agent with public note and private scratchpad tools. |
+| `start_standup` | Add `standup_start` to those tools. |
+| `standup_update` | Add `standup_update`. The tool independently checks that the speaker is the participant due to speak. |
+| `end_standup` | Add `standup_end`. |
+
+**Agent loop.** The agent receives the actual turn with the roster, standup state, and up to 16 preceding transcript entries. It exposes named tools and JSON argument schemas to the model. For each tool call, Python parses the arguments, resolves the registered callable, and sends back a result tied to the original tool call ID. Expected argument or adapter errors return an error result so the model can respond or recover. The loop completes on a model reply with no tool calls. It aborts if the shared budget of 24 tool calls is exceeded. The model decides the wording of the final response. Routine confirmations and handoffs are prompted to be brief.
+
+**Delegation.** The shared agent exposes a `delegate` tool that runs the same model in a separate research conversation with only tools marked `delegatable`. Delegation shares the parent tool budget. Browser room tools are not delegatable, and the browser currently has no registered external connectors. In the CLI, enabled Brave and Jira tools can be delegated. MCP tools are not delegated by default.
+
+```mermaid
+stateDiagram-v2
+    [*] --> Idle
+    Idle --> Active: start_standup initializes roster
+    Active --> Active: current speaker submits update
+    Active --> Active: start again returns current speaker
+    Active --> Active: silence advances to another pending speaker
+    Active --> Waiting: each pending speaker has been prompted
+    Waiting --> Active: someone outstanding gives an update
+    Waiting --> Complete: final outstanding speaker gives an update
+    Active --> Complete: last participant submits update
+    Active --> Complete: end_standup closes early
+    Waiting --> Complete: end_standup closes early
+    Complete --> Active: start_standup opens a new round
+```
+
+The standup tool stores `active`, an ordered `remaining` list, and `updates` with speaker, update, and blocker. Facilitated rooms also use `idle_attempts` and `waiting`. An out-of-turn update returns an error during the named round. After the round pauses for silence, any outstanding speaker can give their update. Successful facilitator updates produce a short named handoff or close, without reading saved updates aloud. A participant can ask for a recap separately. A host can end early, which leaves missing updates visible. The transcript records the conversation across rounds in the same room.
+
+**Public notes and the scratchpad.** `save_meeting_note` writes a visible note or blocker scoped to the room and linked to the event that requested it. `write_scratchpad` creates or replaces an entry by title. `read_scratchpad` gets an exact title or lists the 20 most recently updated titles. Scratchpad contents are available to the agent and excluded from room API responses. The UI does not expose a separate scratchpad editor.
+
+## 4. Storage and HTTP contracts
+
+### Workspace dashboard
+
+The admin dashboard reads saved notes and blockers from workspace-scoped room storage. A browser standup writes new blockers as notes in the same transaction as the update and records the source event. Earlier standup blockers that were stored only in the round link to the meeting record. Resolution and pinning use workspace-scoped dashboard markers and leave the original transcript intact. Dependency edges link two recorded blockers and remain visible while both are open. Workspace membership and write checks run in the admin API before the room repository is accessed.
+
+Recent tickets use a separate request so Jira latency leaves the meeting dashboard responsive. An owner or admin can read up to eight tickets created in the last 14 days from an approved, enabled Jira connector. Connector credentials stay server-side and Jira determines which issues the configured account can see. [Jira Cloud issue search](https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-issue-search/)
+
+```mermaid
+erDiagram
+    ROOMS ||--o{ MESSAGES : contains
+    ROOMS ||--o{ SCRATCHPAD : owns
+    ROOMS ||--o| MEETING_MODES : configures
+    MESSAGES ||--o{ NOTES : requested_by
+    MESSAGES ||--o| FOLLOWUP_TURNS : queues
+    NOTES ||--o| BLOCKER_FOLLOWUPS : supports
+    NOTES ||--o| DEPENDENCY_FOLLOWUPS : supports
+
+    ROOMS {
+        text id PK
+        text participants "JSON roster"
+        text standup_state "JSON current round"
+        int next_position
+    }
+    MESSAGES {
+        text room_id PK, FK
+        text id PK
+        int position
+        text participant_id
+        text speaker
+        text source
+        text body
+        text created_at
+    }
+    NOTES {
+        text room_id PK, FK
+        text id PK
+        text event_id FK
+        text kind
+        text body
+        text created_at
+    }
+    SCRATCHPAD {
+        text room_id PK, FK
+        text title PK
+        text body
+        text updated_at
+    }
+    MEETING_MODES {
+        text room_id PK, FK
+        text mode
+        text present_ids "JSON IDs of present participants"
+    }
+    FOLLOWUP_TURNS {
+        text room_id PK, FK
+        text event_id PK, FK
+        text due_at
+        text available_at
+        int attempts
+        text finished_at
+    }
+    BLOCKER_FOLLOWUPS {
+        text room_id PK, FK
+        text note_id PK, FK
+        text evidence
+        text due_at
+        text resolved_at
+        text delivered_at
+        text body
+    }
+    DEPENDENCY_FOLLOWUPS {
+        text workspace_id PK
+        text blocker_id PK
+        text room_id FK
+        text note_id FK
+        text body
+        text evidence
+        text dependencies "JSON evidence and resolution times"
+        text delivered_at
+    }
+```
+
+**Room repository.** The default file is `.sabha/rooms.sqlite3`. Setting `SABHA_ROOMS_DSN` uses the same logical tables in Postgres under `sabha_rooms`. The tab keeps its demo room ID and playback preference in `sessionStorage`, and its `demoRoom` URL can open the same room in a fresh tab. A workspace room uses the `room` URL parameter. Creating it from the admin portal writes a workspace meeting record and its room in one transaction. Existing demo rooms are left outside workspace libraries. Transcript messages have a stable ID and monotonically increasing position within a room. The assistant is recorded as source `agent` with no participant ID. Note IDs are derived from the requesting event, note kind, and body to prevent duplicates for an identical call in that event.
+
+| Method and route | Inputs and effects |
+|---|---|
+| `GET /`, `GET /assets/…` | Serve the room and its static files. |
+| `POST /api/rooms` | Create a UUID room with two demo participants and return its snapshot. |
+| `GET /api/rooms/{room_id}` | Read the roster, current standup, ordered transcript, public notes, and delivered follow-ups. |
+| `GET /api/rooms/{room_id}/followups` | Read delivered follow-ups with transcript event IDs and evidence excerpts, plus the room notes. The open room refreshes this view without triggering delivery. |
+| `POST /api/rooms/{room_id}/messages` | Accept JSON with `participant_id`, `event_id`, and `text`. Return the updated snapshot. |
+| `POST /api/rooms/{room_id}/audio` | Accept the two IDs in the query and raw audio in the request body. Validate, transcribe, and process the completed turn. |
+| `POST /api/rooms/{room_id}/start` | Accept `mode` and `present_ids`. Persist the mode and start the standup only in Facilitator mode. Repeated starts return the existing snapshot. |
+| `POST /api/rooms/{room_id}/silence` | Accept `after_position`. Apply the next facilitator action only if the transcript position is current and the standup is active. |
+| `GET /api/rooms/{room_id}/messages/{event_id}/speech` | Read a saved assistant message from that room and synthesize it on demand. Participant messages cannot be played through this endpoint. |
+
+**Transactions and failures.** A no-op update locks the room before processing a new turn. With proactive follow-ups enabled, the transcript and extraction job commit together before the routing and reply models run. A failure in the second transaction leaves them available. With follow-ups disabled, the transcript, tool effects, and reply share the original transaction, and a raised model or budget error rolls it back. A repeated event ID returns the saved snapshot. A transcription error is returned before the room turn starts. Postgres serializes writes per room, while SQLite's write lock can block other rooms while a foreground model call is in flight. Speech synthesis is a separate request. A speech error leaves the saved reply and transcript available.
+
+Transcribe mode isolates note extraction in a savepoint. A provider timeout or exhausted tool budget rolls back the attempted notes while preserving the transcript entry.
+
+## 5. CLI memory and connector control plane
+
+**CLI runtime.** `python -m sabha` treats its supplied text or fixed-length Mac recording as a direct request. It calls the shared agent without the browser's room classifier, passes a named session, and supplies the standup skill and any configured custom CLI skills. It stores standup state in `product.sqlite3` and compacted context in `agent.sqlite3`. The browser has its own room database and does not read either of these files.
+
+**CLI memory compaction.** An archived turn is the speaker's input and the assistant's reply. When there are 16 raw turns beyond the most recent checkpoint, the CLI summarizes the oldest eight. It keeps up to four batch summaries and folds older summaries into a rolling one. The next prompt combines the rollup, remaining batch summaries, recent raw turns, and any pinned facts. The raw archive is retained. The browser currently gives its model recent transcript entries and scratchpad tools, without this compaction path.
+
+**Connector loading.** The CLI reads `SABHA_CONNECTORS` or, when `SABHA_CONTROL_DSN` is set, loads connector rows for `SABHA_ACCOUNT_ID`. It namespaces the session with that account ID in Postgres configuration mode. Disabled connectors neither instantiate an adapter nor discover tools. Enabled entries map a `kind` to a factory, resolve credential references from the environment, and prefix tool names with the registered connector name. Supported adapters are:
+
+- **Brave Search.** Public query with up to five results.
+- **Jira Cloud.** Read-only issue lookup and paginated JQL search.
+- **MCP.** Streamable HTTP server. The adapter discovers tools, exposes only explicitly allowlisted names, and opens a fresh connection when invoking a tool.
+
+**Control-plane tables.** `sabha_control` holds accounts, users, memberships, external identity mappings, workspace settings, admin sessions, and account-scoped connector registrations. Sessions store only the hash of an expiring access code. Connector records keep metadata, enablement, an operator-approval flag, a tool allowlist, and environment-variable references provisioned by the operator. The CLI initializes the schema, creates workspaces, grants memberships, issues admin sessions, and approves registrations by provisioning them.
+
+```mermaid
+sequenceDiagram
+    participant O as Operator CLI
+    participant P as Admin browser
+    participant A as Admin API
+    participant D as Postgres control plane
+    O->>D: Grant role and save expiring access-code hash
+    P->>A: Sign in with code
+    A->>D: Find active owner or admin memberships
+    A-->>P: HttpOnly session cookie
+    P->>A: Load or edit selected workspace
+    A->>D: Check session and scoped membership in transaction
+    alt Authorized request
+        A->>D: Read settings or apply workspace-scoped change
+        D-->>A: Settings and connector metadata
+        A-->>P: Result without credential references
+    else Workspace access missing
+        A-->>P: Workspace not found
+    end
+```
+
+Workspace admins can save inactive connector drafts. The production URL, credentials, and tool allowlist are reviewed by an operator. Admins can enable and disable approved connectors. Settings for the agent, transcription, spoken replies, meeting mode, and Entra directory are stored as preferences. The local room uses its server configuration. Entra sign-in and the connection from workspace configuration to the meeting runtime are covered in the [private beta plan](beta-release.md).
+
+The admin overview derives connector counts, sign-in status, and provider labels from the authenticated workspace response. The sidebar uses page fragments for navigation. System, light, and dark appearance are browser preferences stored locally for the admin portal.
+
+The Meetings page lists workspace rooms and reads the original transcript, notes, and standup blockers from the room store. Notes can jump to the source transcript entry. The admin session issues a second HttpOnly cookie limited to room API paths. Every room-specific API resolves the stored workspace before a read or write, then verifies the session and current owner/admin membership. Sign-out revokes access to both paths. Anonymous demo rooms still use the local demo flow.
+
+The Calendar page saves manually entered Teams invitations in `sabha_control.teams_invites`. It validates Teams meeting URLs at input and opens them only on an explicit user click. Calendar sync and bot attendance are planned. See the [Teams pilot plan](teams-pilot.md) for Graph permissions, invitation rules, and how provider transcripts will populate the same library.
+
+## 6. Boundaries to keep in mind
+
+- Browser room IDs and demo participant IDs are routing identifiers. Account membership, login, and tenant authorization are not enforced by the browser application.
+- The CLI can call configured connector tools. The browser agent currently has standup, notes, and scratchpad tools. The room delivers scheduled blocker follow-ups in-app. External reminder delivery and ticket writes are planned.
+- Tenant authorization applies to the admin API and workspace rooms. Participant-scoped invites, team member access, and database-level tenant enforcement remain shared pilot gates.
+- Teams transport, shared-mic speaker attribution, and partial transcription are pending. Interruption is wired in the browser, with live acoustic and timing checks tracked in the [design checklist](design-checklist.md).
