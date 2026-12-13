@@ -4,23 +4,15 @@ from collections import defaultdict
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel
 
 from sabha.admin import BlockerDependency, DashboardMarker, WorkspaceSettings
 from sabha.storage.dashboard import DashboardItemNotFound, DependencyCycle, PendingDependencies, WorkspaceDashboard
+from sabha.storage.demo_records import DemoRecords, PersonNotFound, ReportingCycle
 
 
-TICKETS = (
-    ("REL-218", "Checkout rollout", "Priya", "Blocked", "The build passed preliminary checks. Once staging access is marked resolved, Priya should run the staging rollout verification and record the outcome before confirming the rollout."),
-    ("PLAT-71", "Staging access", "Lee", "In progress", "Platform is waiting on approval for the staging service account."),
-    ("PAY-104", "Payments smoke test", "Lee", "Blocked", "The test is ready to run once Security signs off."),
-    ("SEC-56", "Security sign-off", "Priya", "In review", "Review the sandbox test permissions before running the Payments smoke test."),
-    ("SEARCH-32", "Search latency regression", "Priya", "Done", "Staging search p95 fell from 900 ms to 230 ms after restoring query caching. Production rollout has no recorded date."),
-    ("SUP-19", "Support handoff", "Lee", "In progress", "Lee is drafting the support checklist. Priya will review it after the Checkout rollout is confirmed."),
-)
-VERIFICATION_STEPS = {
-    "REL-218": "Run the Checkout staging verification and record the outcome.",
-    "PAY-104": "Run the Payments smoke test and record the outcome.",
-}
+class ReportingLine(BaseModel):
+    manager_id: str | None
 
 
 def project_blocker_status(state):
@@ -41,20 +33,19 @@ def project_blocker_status(state):
         item.update(status=status, waiting_for=pending, dependency_ids=linked)
 
 
-def demo_tickets(demo_id, state, created_at, review_room_id):
+def demo_tickets(demo_id, state, ticket_records, review_room_id):
     approvals = {item["title"]: item for item in state["approvals"]}
     tasks = {item["title"]: item for item in state["tasks"] if item["room_id"] == review_room_id}
     tickets = []
-    for key, title, owner, status, description in TICKETS:
+    for ticket in ticket_records:
+        key, title, status = ticket["key"], ticket["title"], ticket["status"]
         blocker = tasks.get(title) or approvals.get(title)
         if blocker:
             status = {"waiting": "Blocked", "resolved": "Resolved", "ready_to_recheck": "Ready to verify"}.get(
                 blocker["status"], status,
             )
-        tickets.append({"id": key, "key": key, "title": title, "owner": owner, "status": status,
-                        "description": description, "quote": description, "created_at": created_at,
+        tickets.append({**ticket, "id": key, "status": status, "quote": ticket["description"],
                         "task_id": blocker["id"] if blocker else None,
-                        "verification_step": VERIFICATION_STEPS.get(key),
                         "url": f"/admin?run={demo_id}&ticket={key}#tickets"})
     return tickets
 
@@ -77,6 +68,20 @@ def demo_workspace_routes(store, read_state, voice_config):
     def tickets(demo_id: UUID):
         state = read_state(store, str(demo_id))
         return state["tickets"]
+
+    @router.get("/people")
+    def people(demo_id: UUID):
+        return read_state(store, str(demo_id))["people"]
+
+    @router.put("/people/{person_id}/manager", status_code=204)
+    def set_manager(demo_id: UUID, person_id: str, line: ReportingLine):
+        read_state(store, str(demo_id))
+        try:
+            DemoRecords(store, str(demo_id)).set_manager(person_id, line.manager_id)
+        except PersonNotFound:
+            raise HTTPException(404, "Person not found in this workspace.") from None
+        except ReportingCycle as error:
+            raise HTTPException(409, str(error)) from None
 
     @router.get("/meetings")
     def meetings(demo_id: UUID):

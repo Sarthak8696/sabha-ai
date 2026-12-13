@@ -49,6 +49,7 @@ async function request(path, method = "GET", body) {
 function signedOut() {
   workspaces = [];
   current = null;
+  delete document.body.dataset.adminPanel;
   byId("console").hidden = true;
   byId("workspace-nav").hidden = true;
   byId("sign-out").hidden = true;
@@ -159,6 +160,7 @@ function renderOverview() {
   byId("workspace-role").textContent = role;
   byId("toolbar-workspace").textContent = name;
   byId("overview-title").textContent = name;
+  byId("ask-workspace-name").textContent = name;
   const enabled = current.connectors.filter(connector => connector.enabled).length;
   const drafts = current.connectors.filter(connector => !connector.operator_approved).length;
   byId("connector-summary").textContent = `${enabled} enabled · ${drafts} ${drafts === 1 ? "draft" : "drafts"}`;
@@ -176,6 +178,7 @@ function setMenu(open) {
 
 function showPanel({ focus = false } = {}) {
   const selected = navigation.find(item => item.hash === location.hash) ?? navigation[0];
+  document.body.dataset.adminPanel = selected.dataset.panel;
   if (selected.dataset.panel !== "ask") questions?.stop();
   const dashboardHeading = selected.dataset.panel === "overview" ? dashboard.showView(location.hash) : null;
   for (const item of navigation) {
@@ -200,7 +203,7 @@ function openMeetings() {
 async function loadWorkspace() {
   connectorForm.hidden = true;
   if (demo) {
-    await Promise.all([library.loadMeetings(), dashboard.load(), dashboard.loadTickets()]);
+    await Promise.all([library.loadMeetings(), dashboard.load(), dashboard.loadTickets(), dashboard.loadPeople()]);
     return;
   }
   const [overview] = await Promise.all([request(workspacePath()), library.loadWorkspace(), dashboard.load()]);

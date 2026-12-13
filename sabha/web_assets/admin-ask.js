@@ -1,28 +1,57 @@
 import { setupDemoVoice } from "./demo-voice.js";
 
+function element(tag, className, text) {
+  const node = document.createElement(tag);
+  node.className = className;
+  if (text) node.textContent = text;
+  return node;
+}
+
 export function workspaceQuestions({ demoId, openRecord }) {
   const find = id => document.getElementById(id);
+  const ask = find("ask");
+  const scroll = find("ask-scroll");
+  const welcome = find("ask-welcome");
+  const replies = find("ask-replies");
   const input = find("workspace-question");
   const submit = find("workspace-ask-submit");
-  const mic = find("workspace-mic");
+  const controls = find("workspace-ask-controls");
+  const availability = find("workspace-ask-availability");
+  const examples = [...ask.querySelectorAll("[data-question]")];
   const status = find("workspace-voice-status");
   const error = find("workspace-ask-error");
+  let sending = false;
+
+  const viewport = window.visualViewport;
+  function sizeForKeyboard() {
+    if (viewport?.scale === 1) ask.style.setProperty("--ask-viewport", `${Math.round(viewport.height)}px`);
+    else ask.style.removeProperty("--ask-viewport");
+  }
+  viewport?.addEventListener("resize", sizeForKeyboard);
+  sizeForKeyboard();
 
   async function request(path, options) {
     const response = await fetch(path, options);
-    const result = await response.json();
+    const result = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(typeof result.detail === "string" ? result.detail : "Couldn’t send this question.");
     return result;
   }
+
   const base = () => `/api/demos/${encodeURIComponent(demoId())}`;
   const showError = value => { error.textContent = value?.message ?? ""; };
+  const nearLatest = () => scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 96;
+  const scrollToLatest = () => { scroll.scrollTop = scroll.scrollHeight; };
   const voice = setupDemoVoice({
-    mic, status, onError: showError,
+    mic: find("workspace-mic"), status, onError: showError,
+    onSpeech(speaker) { ask.dataset.speaking = speaker; },
     async onTurn(body, signal) {
       showError();
       const reply = await request(`${base()}/voice`, { method: "POST", body, signal });
       signal.throwIfAborted();
-      render(reply);
+      const follow = nearLatest();
+      const turn = addTurn(reply.transcript);
+      finishTurn(turn, reply);
+      if (follow) scrollToLatest();
       return { replyAudioUrl: reply.speech_url };
     },
     async detectTurn(body, signal) {
@@ -30,62 +59,93 @@ export function workspaceQuestions({ demoId, openRecord }) {
     },
   });
 
-  function render(reply) {
-    const entry = document.createElement("li");
-    for (const [label, value] of [["You", reply.transcript], ["Sabha AI", reply.answer]]) {
-      const line = document.createElement("p");
-      const author = document.createElement("strong");
-      author.textContent = label;
-      line.append(author, ` · ${value}`);
-      entry.append(line);
-    }
-    const actions = document.createElement("div");
-    actions.className = "form-actions";
-    for (const source of reply.sources) {
-      const label = source.key ? `${source.key} · ${source.title}` : `${source.title} · ${source.speaker}`;
-      if (source.url) {
-        const link = document.createElement("a");
-        link.href = source.url;
-        link.textContent = label;
-        actions.append(link);
-      } else if (source.room_id && source.event_id) {
-        const button = document.createElement("button");
-        button.type = "button";
-        button.textContent = label;
-        button.addEventListener("click", () => void openRecord(source.room_id, source.event_id).catch(showError));
-        actions.append(button);
-      }
-    }
+  function addTurn(question) {
+    const entry = element("li", "ask-turn");
+    const bubble = element("p", "ask-question");
+    bubble.append(element("span", "sr-only", "You: "), question);
+    const response = element("div", "ask-response");
+    const message = element("p", "ask-answer", "Checking your question…");
+    message.dataset.pending = "true";
+    response.append(element("p", "ask-author", "Sabha AI"), message);
+    entry.append(bubble, response);
+    replies.append(entry);
+    welcome.hidden = true;
+    return { entry, response, message };
+  }
+
+  function finishTurn({ response, message }, reply) {
+    message.textContent = reply.answer;
+    delete message.dataset.pending;
+    const actions = element("div", "ask-reply-actions");
     if (reply.speech_url) {
-      const play = document.createElement("button");
+      const play = element("button", "ask-replay");
       play.type = "button";
-      play.textContent = "Play reply";
+      play.setAttribute("aria-label", "Play reply");
+      play.title = "Play reply";
+      play.innerHTML = '<svg class="ui-icon" aria-hidden="true"><use href="/assets/icons.svg#audio"></use></svg>';
       play.addEventListener("click", () => void voice.play(reply.speech_url));
       actions.append(play);
     }
-    entry.append(actions);
-    find("ask-replies").append(entry);
+    const citations = element("div", "ask-citations");
+    for (const source of reply.sources ?? []) {
+      const label = source.key ? `${source.key} · ${source.title}` : `${source.title} · ${source.speaker}`;
+      if (source.url) {
+        const link = element("a", "ask-citation", label);
+        link.href = source.url;
+        link.target = "_blank";
+        link.rel = "noopener";
+        citations.append(link);
+      } else if (source.room_id && source.event_id) {
+        const button = element("button", "ask-citation", label);
+        button.type = "button";
+        button.addEventListener("click", () => void openRecord(source.room_id, source.event_id).catch(showError));
+        citations.append(button);
+      }
+    }
+    if (citations.childElementCount) {
+      const sources = element("details", "ask-sources");
+      sources.append(element("summary", "", "Sources"), citations);
+      actions.append(sources);
+    }
+    if (actions.childElementCount) response.append(actions);
   }
 
-  for (const example of document.querySelectorAll(".ask-examples button")) {
-    example.addEventListener("click", () => { input.value = example.textContent; input.focus(); });
+  function updateSend() {
+    submit.disabled = sending || !input.value.trim();
+  }
+
+  input.addEventListener("input", updateSend);
+  for (const example of examples) {
+    example.addEventListener("click", () => {
+      input.value = example.dataset.question;
+      updateSend();
+      input.focus();
+    });
   }
   find("workspace-ask-form").addEventListener("submit", async event => {
     event.preventDefault();
     const text = input.value.trim();
-    if (!text || submit.disabled) return;
+    if (!text || submit.disabled || controls.disabled) return;
     showError();
-    submit.disabled = true;
-    submit.textContent = "Asking…";
+    input.value = "";
+    sending = true;
+    updateSend();
+    const turn = addTurn(text);
+    scrollToLatest();
     try {
-      render(await request(`${base()}/ask`, { method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text }) }));
-      if (input.value.trim() === text) input.value = "";
+      const reply = await request(`${base()}/ask`, { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text }) });
+      const follow = nearLatest();
+      finishTurn(turn, reply);
+      if (follow) scrollToLatest();
     } catch (cause) {
+      turn.entry.remove();
+      welcome.hidden = Boolean(replies.childElementCount);
+      if (!input.value) input.value = text;
       showError(cause);
     } finally {
-      submit.disabled = false;
-      submit.textContent = "Ask Sabha AI";
+      sending = false;
+      updateSend();
     }
   });
 
@@ -93,11 +153,16 @@ export function workspaceQuestions({ demoId, openRecord }) {
     stop: voice.stop,
     async checkAvailability() {
       try {
-        if ((await request("/api/demo/voice")).available) return;
-        submit.disabled = true;
-        mic.hidden = true;
-        status.textContent = "Question answering needs a configured model on this server.";
-      } catch (cause) { showError(cause); }
+        const { available } = await request("/api/demo/voice");
+        controls.disabled = !available;
+        for (const example of examples) example.disabled = !available;
+        availability.hidden = available;
+        status.hidden = !available;
+        availability.textContent = "Chat and voice need a configured provider on this server.";
+      } catch (cause) {
+        availability.textContent = "Conversation is unavailable.";
+        showError(cause);
+      }
     },
   };
 }

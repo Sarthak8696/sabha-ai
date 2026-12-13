@@ -125,6 +125,51 @@ class DemoVoiceTests(unittest.TestCase):
                 self.assertEqual(settings[name], "sarvam")
             self.assertEqual(client.post(base + "/ask", json={"text": "How is Checkout?"}).status_code, 503)
 
+    def test_reporting_lines_and_tickets_are_persisted_and_scoped_to_each_run(self):
+        self.select = lambda context: [
+            {"id": "SUP-19", "field": "owner"}, {"id": "SUP-19", "field": "reporting_chain"},
+        ]
+        with self.client(True) as client:
+            run_id = client.post("/api/demos").json()["id"]
+            other_id = client.post("/api/demos").json()["id"]
+            base = f"/api/demos/{run_id}"
+            people = base + "/workspace/people"
+            first = client.post(base + "/ask", json={"text": "Who owns the support handoff, and who manages them?"}).json()
+            self.assertEqual(first["answer"],
+                             "Lee owns Support handoff. Lee’s reporting chain is Priya, then Maya.")
+            self.assertEqual([source["id"] for source in first["sources"]],
+                             ["SUP-19", "person:lee", "person:priya", "person:maya"])
+            self.assertTrue(first["sources"][1]["url"].endswith("person=person%3Alee#people"))
+            self.assertEqual(client.put(people + "/person:maya/manager", json={"manager_id": "person:lee"}).status_code, 409)
+            self.assertEqual(client.put(people + "/person:lee/manager", json={"manager_id": "person:unknown"}).status_code, 404)
+            self.assertEqual(client.put(people + "/person:lee/manager", json={"manager_id": "person:maya"}).status_code, 204)
+            with self.store.connect() as db:
+                self.store.execute(db, f"UPDATE {self.store.table('demo_tickets')} SET description = ? "
+                                   "WHERE workspace_id = ? AND key = ?", ("Checklist is ready for review.", run_id, "SUP-19"))
+
+        self.store = RoomStore(self.store.sqlite_path)
+        with self.client(True) as client:
+            reply = client.post(base + "/ask", json={"text": "What is the escalation chain for the support handoff?"}).json()
+            self.assertEqual(reply["answer"], "Lee owns Support handoff. Lee’s reporting chain is Maya.")
+            tickets = client.get(base + "/workspace/tickets").json()
+            handoff = next(ticket for ticket in tickets if ticket["key"] == "SUP-19")
+            self.assertEqual(handoff["description"], "Checklist is ready for review.")
+            other = client.get(f"/api/demos/{other_id}/workspace/people").json()
+            self.assertEqual(next(person for person in other if person["id"] == "person:lee")["manager_id"], "person:priya")
+
+    def test_existing_demo_is_backfilled_without_resetting_its_blockers(self):
+        with self.client(False) as client:
+            run_id = client.post("/api/demos").json()["id"]
+            base = f"/api/demos/{run_id}"
+            access = next(item for item in client.get(base).json()["approvals"] if item["title"] == "Staging access")
+            self.assertEqual(client.put(base + f"/approvals/{access['id']}").status_code, 204)
+            with self.store.connect() as db:
+                self.store.execute(db, f"DELETE FROM {self.store.table('demo_record_workspaces')} WHERE workspace_id = ?", (run_id,))
+            state = client.get(base).json()
+            checkout = next(ticket for ticket in state["tickets"] if ticket["key"] == "REL-218")
+            self.assertEqual(checkout["status"], "Ready to verify")
+            self.assertEqual(len(state["people"]), 4)
+
     def test_dashboard_and_live_room_share_the_demo_scope(self):
         with self.client(True) as client:
             self.assertIn('data-demo="true"', client.get("/").text)

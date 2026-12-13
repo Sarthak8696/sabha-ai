@@ -16,6 +16,7 @@ from sabha.demo_workspace import demo_tickets, demo_workspace_routes, project_bl
 from sabha.followups import publish_dependency_followups, utc_now
 from sabha.providers.turn import end_of_turn, load_smart_turn
 from sabha.storage.dashboard import PendingDependencies, WorkspaceDashboard, dashboard_item_id
+from sabha.storage.demo_records import DemoRecords
 from sabha.storage.rooms import RoomNotFound, RoomStore
 from sabha.web import BrowserAssets, configured_model, configured_speech, configured_transcriber, create_app
 
@@ -61,6 +62,7 @@ def create_demo_app(store=None, poll_seconds=0.3, *, voice_enabled=None, model=c
         if not store.postgres_dsn:
             Path(store.sqlite_path).parent.mkdir(parents=True, exist_ok=True)
         store.initialize()
+        DemoRecords.initialize(store)
         if voice_enabled:
             initialize_demo_voice(store)
         worker = asyncio.create_task(run_worker())
@@ -126,6 +128,7 @@ def create_demo_app(store=None, poll_seconds=0.3, *, voice_enabled=None, model=c
             ("Priya", "The release decision is to verify Checkout in staging before confirming the rollout to Support."),
         ):
             board.mark(record_fixture_note(store, delivery, text, speaker, text, kind="note"), True)
+        DemoRecords(store, demo_id).bootstrap(store.workspace_meeting(demo_id, review)["created_at"])
         return {"id": demo_id}
 
     @app.get("/api/demos/{demo_id}")
@@ -184,11 +187,15 @@ def demo_state(store, demo_id):
     room_ids = demo_room_ids(store, demo_id)
     board = WorkspaceDashboard(store, demo_id)
     review = store.workspace_meeting(demo_id, room_ids[REVIEW])
+    records = DemoRecords(store, demo_id)
+    records.bootstrap(review["created_at"])
     with store.connect() as db:
         db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY" if store.postgres_dsn else "BEGIN")
         items = board.items(db, include_evidence=True)
         edges = store.execute(db, f"""SELECT blocker_id, waits_for_id FROM {board.dependencies}
             WHERE workspace_id = ? ORDER BY blocker_id, waits_for_id""", (demo_id,)).fetchall()
+        ticket_records = records.tickets(db)
+        people = records.people(db)
     tasks, approvals = [], []
     for item in sorted(items.values(), key=lambda item: (item["created_at"], item["id"])):
         if item["kind"] != "blocker" or not item["event_id"]:
@@ -204,14 +211,16 @@ def demo_state(store, demo_id):
         "edges": [{"task_id": task, "approval_id": approval} for task, approval in edges],
         "followups": review["followups"],
         "room_id": room_ids.get(LIVE_ROOM, room_ids[REVIEW]),
+        "people": people,
     }
     project_blocker_status(state)
-    state["tickets"] = demo_tickets(demo_id, state, review["created_at"], room_ids[REVIEW])
+    state["tickets"] = demo_tickets(demo_id, state, ticket_records, room_ids[REVIEW])
     return state
 
 
 def question_state(store, demo_id):
     state = demo_state(store, demo_id)
+    state["workspace_url"] = f"/admin?run={demo_id}"
     state["updates"] = updates = []
     for entry in store.workspace_meetings(demo_id)[:4]:
         meeting = store.workspace_meeting(demo_id, entry["id"])

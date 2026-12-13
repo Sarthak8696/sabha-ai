@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="/assets/brand.css">
   <link rel="stylesheet" href="/assets/admin.css">
   <link rel="stylesheet" href="/assets/admin-dashboard.css">
+  <link rel="stylesheet" href="/assets/admin-ask.css">
   <script type="module" src="/assets/admin.js"></script>
 </head>
 <body>
@@ -132,6 +133,7 @@
               <a href="#blockers" data-dashboard-link="blockers">Blockers</a>
               <a href="#notes" data-dashboard-link="notes">Notes</a>
               <a href="#tickets" data-dashboard-link="tickets">Tickets</a>
+              <a href="#people" data-dashboard-link="people" class="demo-only">People</a>
             </nav>
 
             <div data-dashboard-view="overview">
@@ -219,6 +221,21 @@
                 </section>
             </div>
 
+            <div class="dashboard-detail-grid" data-dashboard-view="people" hidden>
+              <section class="dashboard-card" aria-labelledby="people-title">
+                <h2 id="people-title" tabindex="-1">Reporting lines</h2>
+                <ul id="workspace-people" class="people-tree" aria-label="Workspace reporting hierarchy"></ul>
+              </section>
+              <section class="dashboard-card" aria-labelledby="reporting-line-title">
+                <h2 id="reporting-line-title">Edit a reporting line</h2>
+                <form id="reporting-line-form" class="reporting-line-form">
+                  <label>Person <select name="person" required></select></label>
+                  <label>Reports to <select name="manager"></select></label>
+                  <button type="submit">Save reporting line</button>
+                </form>
+              </section>
+            </div>
+
             <details class="dashboard-details dashboard-settings" data-dashboard-view="overview">
               <summary>Workspace settings</summary>
               <section aria-labelledby="profile-title">
@@ -239,24 +256,39 @@
           </section>
 
           <section id="ask" aria-labelledby="ask-title" hidden>
-            <div class="page-heading"><div><h1 id="ask-title" tabindex="-1">Ask Sabha AI</h1><p>Ask about this workspace’s tickets, dependencies, or meeting updates.</p></div></div>
-            <div class="panel demo-ask-panel">
-              <div class="ask-examples" aria-label="Example questions">
-                <button type="button">What’s the status of the Checkout rollout?</button>
-                <button type="button">What is blocking Payments?</button>
-                <button type="button">What improved search latency?</button>
-                <button type="button">Who owns the support handoff?</button>
+            <header class="ask-header">
+              <a class="ask-back" href="#overview" aria-label="Back to dashboard"><svg class="ui-icon" aria-hidden="true"><use href="/assets/icons.svg#arrow-left"></use></svg><span>Dashboard</span></a>
+              <h1 id="ask-title" tabindex="-1">Ask Sabha AI</h1>
+              <p class="ask-workspace" id="ask-workspace-name"></p>
+            </header>
+            <div class="ask-scroll" id="ask-scroll" tabindex="0" role="region" aria-label="Conversation">
+              <div class="ask-welcome" id="ask-welcome">
+                <span class="brand" aria-hidden="true"><span class="brand-mark"><span class="waveform"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span></span></span>
+                <h2>What’s happening in your workspace?</h2>
+                <p>Ask about tickets, blockers, or meeting updates.</p>
+                <div class="ask-examples" aria-label="Example questions">
+                  <button type="button" data-question="What’s the status of the Checkout rollout?" disabled>Checkout status</button>
+                  <button type="button" data-question="What is blocking Payments?" disabled>Payments blockers</button>
+                  <button type="button" data-question="What improved search latency?" disabled>Search performance</button>
+                  <button type="button" data-question="Who owns the support handoff?" disabled>Support handoff</button>
+                </div>
               </div>
-              <ol id="ask-replies" aria-live="polite"></ol>
-              <form id="workspace-ask-form">
-                <label for="workspace-question">Your question</label>
-                <input id="workspace-question" type="text" maxlength="400" autocomplete="off" required>
-                <div class="form-actions"><button id="workspace-ask-submit" class="primary" type="submit">Ask Sabha AI</button>
-                  <button id="workspace-mic" type="button"><svg class="ui-icon" aria-hidden="true"><use href="/assets/icons.svg#mic"></use></svg><span>Enable mic</span></button>
-                  <span id="workspace-voice-status" class="panel-note" role="status"></span></div>
-              </form>
-              <p id="workspace-ask-error" class="field-error" role="alert"></p>
+              <ol class="ask-replies" id="ask-replies" aria-live="polite"></ol>
             </div>
+            <footer class="ask-dock">
+              <form id="workspace-ask-form">
+                <fieldset id="workspace-ask-controls" class="ask-composer" disabled>
+                  <legend class="sr-only">Ask Sabha AI</legend>
+                  <label class="sr-only" for="workspace-question">Type a question</label>
+                  <input id="workspace-question" type="text" maxlength="400" autocomplete="off" placeholder="Ask Sabha AI…" required>
+                  <button id="workspace-ask-submit" class="ask-send" type="submit" aria-label="Send question" title="Send question" disabled><svg class="ui-icon" aria-hidden="true"><use href="/assets/icons.svg#send"></use></svg></button>
+                  <button id="workspace-mic" class="primary ask-mic" type="button" aria-describedby="workspace-voice-status"><svg class="ui-icon ask-mic-start" aria-hidden="true"><use href="/assets/icons.svg#mic"></use></svg><svg class="ui-icon ask-mic-stop" aria-hidden="true"><use href="/assets/icons.svg#stop"></use></svg><span class="sr-only">Enable mic</span></button>
+                </fieldset>
+              </form>
+              <p id="workspace-ask-availability" class="ask-status" role="status">Checking conversation availability…</p>
+              <p id="workspace-voice-status" class="ask-status" role="status" hidden></p>
+              <p id="workspace-ask-error" class="ask-error" role="alert"></p>
+            </footer>
           </section>
 
           <section id="meetings" aria-labelledby="meetings-title" hidden>

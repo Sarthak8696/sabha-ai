@@ -169,6 +169,15 @@
 .ticket-state[data-ticket-status="blocked"] { background: var(--selected); color: var(--accent); }
 .ticket-state:is([data-ticket-status="ready to verify"], [data-ticket-status="resolved"], [data-ticket-status="done"]) { background: var(--success-surface); color: var(--success); }
 
+.people-tree { list-style: none; margin: 0; padding: 0; }
+.people-tree .people-tree { margin-inline-start: clamp(.4rem, 3vw, 1rem); padding-inline-start: .8rem; border-inline-start: 1px solid var(--border); }
+.people-profile { padding: .62rem .8rem; border: 1px solid var(--border); border-radius: var(--control-radius); background: var(--field); overflow-wrap: anywhere; }
+.people-tree li { margin-block: .45rem; }
+.people-profile .panel-note { margin-block-start: .12rem; }
+.reporting-line-form { display: grid; gap: .9rem; }
+.reporting-line-form label { display: grid; gap: .25rem; color: var(--muted); font-size: .88rem; }
+.reporting-line-form button { justify-self: start; }
+
 @media (max-width: 1080px) {
   #recent-meeting-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

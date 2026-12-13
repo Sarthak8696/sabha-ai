@@ -1,7 +1,7 @@
 import { ReplyPlayback } from "./reply-playback.mjs";
 import { SpeechTurns, speechWav } from "./turn-detection.mjs";
 
-export function setupDemoVoice({ mic, label = mic.querySelector("span"), status, onTurn, detectTurn, onError }) {
+export function setupDemoVoice({ mic, label = mic.querySelector("span"), status, onTurn, detectTurn, onError, onSpeech }) {
   const supported = Boolean(navigator.mediaDevices?.getUserMedia && window.AudioWorkletNode && window.AudioContext);
   const playback = new ReplyPlayback(render);
   const queue = [];
@@ -16,6 +16,7 @@ export function setupDemoVoice({ mic, label = mic.querySelector("span"), status,
     mic.disabled = opening || !supported;
     mic.setAttribute("aria-pressed", String(Boolean(capture)));
     if (label) label.textContent = capture ? "Mute mic" : "Enable mic";
+    onSpeech?.(speaking ? "participant" : playback.playing ? "assistant" : "idle");
     status.textContent = speaking ? "Hearing you"
       : playback.playing ? "Sabha AI speaking"
       : playback.active ? "Preparing speech…"

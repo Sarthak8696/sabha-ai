@@ -2,8 +2,11 @@
 
 import json
 from typing import Literal
+from urllib.parse import urlencode
 
 from pydantic import BaseModel, ConfigDict, Field
+
+from sabha.organization import ReportingGraph
 
 
 UNKNOWN_ANSWER = "I can’t confirm that from this workspace’s records."
@@ -17,7 +20,10 @@ INSTRUCTIONS = (
     "when a deployment shipped, or whether access was actually granted. A dashboard mark is not proof. "
     "Use owner for questions about ticket or blocker ownership. Use evidence to quote a relevant statement or "
     "ticket description when the question asks what was said, why, or for other details. For tracked outcomes, "
-    "always use outcome instead of quoting earlier statements as confirmation. Prefer the ticket ID when both a "
+    "always use outcome instead of quoting earlier statements as confirmation. For people, use manager, "
+    "direct_reports, reporting_chain, peers for coworkers with the same manager, or role. To look up a "
+    "ticket owner's reporting relationship, use the ticket ID and that field. Use the recorded roster "
+    "for reporting lines. Prefer the ticket ID when both a "
     "ticket and blocker describe the same item. Return at most three selections in question order. "
     "Return an empty list if the subject cannot be identified or the workspace has no relevant records."
 )
@@ -26,7 +32,7 @@ INSTRUCTIONS = (
 class FactSelection(BaseModel):
     model_config = ConfigDict(extra="forbid")
     id: str
-    field: Literal["status", "outcome", "owner", "evidence"]
+    field: Literal["status", "outcome", "owner", "evidence", "manager", "direct_reports", "reporting_chain", "peers", "role"]
 
 
 class AnswerPlan(BaseModel):
@@ -35,7 +41,7 @@ class AnswerPlan(BaseModel):
 
 
 def select_facts(model, question, state):
-    records = {key: state[key] for key in ("tasks", "approvals", "tickets", "updates")}
+    records = {key: state[key] for key in ("tasks", "approvals", "tickets", "updates", "people")}
     messages = [
         {"role": "system", "content": INSTRUCTIONS},
         {"role": "user", "content": json.dumps({"question": question, "demo_state": records}, ensure_ascii=False)},
@@ -72,17 +78,49 @@ def blocker_answer(blocker, ticket, dependencies, *, ask_outcome):
     return answer
 
 
+PEOPLE_FIELDS = {"manager", "direct_reports", "reporting_chain", "peers", "role"}
+
+
+def reporting_answer(graph, person, field, workspace_url):
+    person_id, name = person["id"], person["name"]
+    chain = graph.management_chain(person_id)
+    if field == "role":
+        answer, related = f"{name} is listed as {person['role']}.", []
+    elif field == "manager":
+        related = chain[:1]
+        answer = f"{name} reports to {related[0]['name']}." if related else f"No manager is recorded for {name}."
+    elif field == "reporting_chain":
+        related = chain
+        names = ", then ".join(item["name"] for item in related)
+        answer = f"{name}’s reporting chain is {names}." if names else f"No manager is recorded for {name}."
+    else:
+        related = graph.direct_reports(person_id) if field == "direct_reports" else graph.peers(person_id)
+        names = ", ".join(item["name"] for item in related)
+        if field == "direct_reports":
+            answer = f"Direct reports for {name}: {names}." if names else f"No direct reports are recorded for {name}."
+        else:
+            answer = f"Coworkers who share {name}’s manager: {names}." if names else f"No shared-manager coworkers are recorded for {name}."
+            related = [*chain[:1], *related]
+    return answer, [
+        {"id": item["id"], "title": item["name"], "speaker": item["role"],
+         "url": f"{workspace_url}&{urlencode({'person': item['id']})}#people"}
+        for item in (person, *related)
+    ]
+
+
 def render_answer(selections, state):
     blockers = {item["id"]: item for item in (*state["tasks"], *state["approvals"])}
     tickets = {item["id"]: item for item in state["tickets"]}
     updates = {item["id"]: item for item in state["updates"]}
+    organization = ReportingGraph(state["people"])
     ticket_by_blocker = {item["task_id"]: item for item in tickets.values() if item["task_id"]}
     answers, sources, rendered = [], {}, set()
 
     for selection in selections:
         ticket = tickets.get(selection.id) or ticket_by_blocker.get(selection.id)
         blocker = blockers.get(ticket["task_id"] if ticket else selection.id)
-        record = tickets.get(selection.id) or blockers.get(selection.id) or updates.get(selection.id)
+        person = organization.people.get(selection.id)
+        record = tickets.get(selection.id) or blockers.get(selection.id) or updates.get(selection.id) or person
         if record is None:
             return UNKNOWN_ANSWER, []
         field = selection.field
@@ -91,7 +129,16 @@ def render_answer(selections, state):
             continue
         rendered.add(key)
         cited = [record]
-        if field == "evidence":
+        if field in PEOPLE_FIELDS:
+            person = person or (organization.people.get(ticket["owner_id"]) if ticket else None)
+            if not person:
+                continue
+            answer, cited = reporting_answer(organization, person, field, state["workspace_url"])
+            if ticket:
+                cited.insert(0, ticket)
+        elif person:
+            continue
+        elif field == "evidence":
             quote = " ".join(record["quote"].split())
             quote = quote if len(quote) <= 280 else f"{quote[:280].rsplit(' ', 1)[0]}…"
             author = record.get("speaker") or f"The {record['title']} ticket"

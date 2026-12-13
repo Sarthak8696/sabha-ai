@@ -12,7 +12,7 @@ flowchart TB
         UI["room.js · roster, transcript, controls"]
         Portal["admin.js and admin-meetings.js · workspace overview, recent records, and settings"]
         DashboardUI["admin-dashboard.js · live overview, blockers, notes, and ticket views"]
-        DemoVoiceUI["demo-voice.js · opt-in mic and read-only questions"]
+        DemoVoiceUI["admin-ask.js and demo-voice.js · full-screen conversation and speech activity"]
         Brand["brand.css and icons.svg · shared colors, typography, waveform, and icons"]
         Appearance["Theme and sidebar preferences · localStorage"]
         Capture["AudioWorklet · PCM frames"]
@@ -32,6 +32,8 @@ flowchart TB
         DemoWorkspace["demo_workspace.py · fictional tickets and workspace API"]
         DemoVoice["demo_voice.py · grounded questions and scoped playback"]
         DemoAnswers["demo_answers.py · fact selection and status rendering"]
+        ReportingGraph["organization.py · per-workspace reporting graph in memory"]
+        DemoRecords["storage/demo_records.py · workspace tickets, roster, and reporting lines"]
         Meeting["meeting.py · meeting modes, timed events, and turn processing"]
         Worker["followups.py · extraction and due review worker"]
         Dependencies["dependency_followups.py · workspace graph and resolution publisher"]
@@ -55,9 +57,12 @@ flowchart TB
         API --> TurnModel
         Demo --> DemoVoice
         Demo --> DemoWorkspace
+        Demo --> DemoRecords
         DemoVoice --> TurnModel
         DemoVoice --> Speech
         DemoVoice --> DemoAnswers --> Chat
+        DemoAnswers --> ReportingGraph
+        DemoWorkspace --> DemoRecords
         Meeting --> Chat
         Meeting --> Agent
         CLI --> Agent
@@ -91,8 +96,9 @@ flowchart TB
     Worker --> Dependencies
     Dependencies -->|"Evidence-linked deliveries"| Rooms
     Demo -->|"Same room repository and markers"| DemoRooms
-    DashboardUI <-->|"Dashboard, tickets, blocker links and resolution markers"| DemoWorkspace
+    DashboardUI <-->|"Dashboard, tickets, reporting lines, blocker links and resolution markers"| DemoWorkspace
     DemoWorkspace --> DemoRooms
+    DemoRecords --> DemoRooms
     Demo -->|"Run-scoped browser room routes"| API
     Demo -->|"Background tick, dependency publication only"| Dependencies
     DemoVoiceUI <-->|"Finalized WAV or typed question, answer and sources"| DemoVoice
@@ -297,6 +303,8 @@ The standalone `sabha.demo:app` creates an independent SQLite workspace per run 
 
 ### Speaking to the workspace demo
 
+**Ask Sabha AI** opens a dedicated conversation view from the dashboard. The transcript scrolls independently of the bottom composer. The browser signals detected microphone speech and actual reply playback separately, and stops capture when leaving the view. Ticket and roster sources open in a separate tab. Meeting sources open the attributed transcript.
+
 ```mermaid
 sequenceDiagram
     participant B as Demo browser
@@ -304,23 +312,33 @@ sequenceDiagram
     participant S as Speech provider
     participant D as Isolated demo database
     participant M as Configured chat model
-    B->>V: Send pause probe and finalized WAV
-    V->>D: Reserve voice usage for this run
-    V->>S: Transcribe recorded question
-    S-->>V: Question text
-    V->>D: Read tickets, current blockers, approvals, and recent speaker updates
+    opt Spoken question
+        B->>B: Show participant speaking while the mic captures speech
+        B->>V: Send pause probe and finalized WAV
+        V->>D: Reserve voice usage for this run
+        V->>S: Transcribe recorded question
+        S-->>V: Question text
+    end
+    V->>D: Read tickets, people, current blockers, approvals, and recent speaker updates
     V->>M: Submit question and workspace records
     M-->>V: Selected record IDs and fact types
     V->>D: Read current state again after model selection
-    V->>V: Render the facts and supporting records
+    V->>V: Build reporting graph from the roster and render facts with sources
     V->>D: Save rendered answer under scoped reply ID
     V-->>B: Transcript, answer, sources and speech URL
     B->>V: Request this reply's audio
     V->>S: Synthesize after reserving playback usage
     S-->>B: MP3 chunks relayed by the voice API
+    B->>B: Show Sabha AI speaking when the player starts
 ```
 
 `SABHA_DEMO_VOICE=1` and configured server credentials enable the dashboard's **Ask Sabha AI** view. The browser reuses Smart Turn and interruptible playback from the room. A voice-enabled demo starts loading the Smart Turn model in the background. Typed and transcribed questions use the same path. The model can select up to three records and indicate whether the question needs status, outcome, ownership, or a quote. The server validates selections against the run, renders current state using the same projection as the ticket view, and adds the evidence used to support each claim. A marker can clear a dependency or mark a blocker resolved. Delivery and access outcomes remain unconfirmed without a separate record. Empty, malformed, and unrecognized selections produce a short uncertainty response. The demo saves rendered text for playback and discards temporary audio after transcription. `Server-Timing` reports turn detection, transcription, selection and time to speech provider response headers separately. Per-run limits and the optional deployment-wide daily limit apply to the Q&A. Live room requests also reserve units against the deployment-wide budget. [Public deployment](demo-deployment.md)
+
+### Reporting relationships in the demo
+
+The demo persists its ticket catalog and roster alongside meeting records in SQLite. It initializes each demo run once, including older runs on first access. A ticket's `owner_id` references a person in the same run. The **People** view reads that roster and can explicitly change a person's manager. The update runs in one transaction, rejects cycles, and affects only the current run.
+
+The question path builds an in-memory `ReportingGraph` from the latest stored roster. It traverses recorded links for managers, direct reports, management chains, or colleagues with the same manager. The model selects people and the relationship asked about. The app derives the answer and roster citations from the graph. The private product's employee directory and automatic reporting-line ingestion remain planned. The graph takes reporting authority from the recorded roster. [Persistence](../sabha/storage/demo_records.py) · [Graph](../sabha/organization.py) · [Answer rendering](../sabha/demo_answers.py)
 
 ## 3. Intent, tools, and standup state
 

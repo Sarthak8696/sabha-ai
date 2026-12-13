@@ -373,7 +373,7 @@ select {
 .record-grid li p { color: var(--ink); margin-top: .2rem; white-space: pre-wrap; overflow-wrap: anywhere; }
 .record-grid li time { font-size: .8rem; color: var(--muted); margin-inline-start: .55rem; }
 .record-grid li button { margin-top: .35rem; }
-.record-grid li button, .demo-ask-panel li button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.record-grid li button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem 1.25rem; margin: 1.2rem 0; }
 .fields .full { grid-column: 1 / -1; }
 .fields label, .login label, #sso-form label { display: grid; gap: .35rem; font-size: .92rem; font-weight: 610; }
@@ -509,12 +509,5 @@ select {
 }
 :root:not([data-demo]) .demo-only { display: none; }
 :root[data-demo] :is(#sign-in, #sign-out, #new-meeting, .dashboard-settings, a[href="#calendar"], a[href="#integrations"], a[href="#defaults"], a[href="#access"]) { display: none; }
-.demo-ask-panel { max-width: 50rem; }
-.demo-ask-panel ol { list-style: none; padding: 0; }
-.demo-ask-panel li { border-bottom: 1px solid var(--border); padding: .8rem 0; overflow-wrap: anywhere; }
-.demo-ask-panel li p { margin: .35rem 0; }
-.demo-ask-panel form label { display: block; }
-.demo-ask-panel form input { width: 100%; margin: .35rem 0 .75rem; }
-.ask-examples { display: flex; flex-wrap: wrap; gap: .5rem; }
 .demo-ticket summary { cursor: pointer; }
 .demo-ticket[open] summary { color: var(--accent); }

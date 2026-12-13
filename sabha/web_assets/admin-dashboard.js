@@ -19,11 +19,14 @@ export function workspaceDashboard({ request, workspacePath, run, notify, openRe
   const views = [...document.querySelectorAll("[data-dashboard-view]")];
   const links = [...document.querySelectorAll("[data-dashboard-link]")];
   const headings = new Map([["blockers", "open-blockers-title"], ["notes", "important-notes-title"], ["tickets", "tickets-title"]]);
+  if (demo) headings.set("people", "people-title");
   const dependencyForm = byId("dependency-form");
   const blocker = dependencyForm.elements.blocker;
   const prerequisite = dependencyForm.elements.prerequisite;
   const ticketConnector = byId("ticket-connector");
+  const reportingForm = byId("reporting-line-form");
   let openBlockers = [];
+  let people = [];
   let ticketRequest = 0;
 
   function source(item, label = "View source") {
@@ -207,6 +210,60 @@ export function workspaceDashboard({ request, workspacePath, run, notify, openRe
     await Promise.all([load(), demo ? loadTickets({ focusTicket: false }) : null]);
   }
 
+  function setManagerOptions() {
+    const person = people.find(item => item.id === reportingForm.elements.person.value);
+    const manager = reportingForm.elements.manager;
+    manager.replaceChildren(new Option("No manager recorded", ""),
+      ...people.filter(item => item.id !== person?.id).map(item => new Option(item.name, item.id)));
+    manager.value = person?.manager_id ?? "";
+  }
+
+  async function loadPeople() {
+    people = await request("/people");
+    const select = reportingForm.elements.person;
+    const previous = select.value;
+    select.replaceChildren(...people.map(item => new Option(item.name, item.id)));
+    if (people.some(item => item.id === previous)) select.value = previous;
+    setManagerOptions();
+    const groups = Map.groupBy(people, item => item.manager_id);
+    const seen = new Set();
+    function branch(person) {
+      const row = node("li");
+      const profile = node("div", null, "people-profile");
+      profile.id = `roster-${person.id}`;
+      profile.tabIndex = -1;
+      profile.append(node("strong", person.name), node("p", person.role, "panel-note"));
+      row.append(profile);
+      seen.add(person.id);
+      const reports = (groups.get(person.id) ?? []).filter(item => !seen.has(item.id));
+      if (reports.length) {
+        const children = node("ul", null, "people-tree");
+        children.append(...reports.map(branch));
+        row.append(children);
+      }
+      return row;
+    }
+    const known = new Set(people.map(person => person.id));
+    const roots = people.filter(person => !known.has(person.manager_id)).map(branch);
+    const other = [];
+    for (const person of people) if (!seen.has(person.id)) other.push(branch(person));
+    byId("workspace-people").replaceChildren(...roots, ...other);
+  }
+
+  reportingForm.elements.person.addEventListener("change", setManagerOptions);
+  reportingForm.addEventListener("submit", event => {
+    event.preventDefault();
+    if (!demo) return;
+    void run(async () => {
+      const personId = reportingForm.elements.person.value;
+      await request(`/people/${encodeURIComponent(personId)}/manager`, "PUT",
+        { manager_id: reportingForm.elements.manager.value || null });
+      await loadPeople();
+      byId(`roster-${personId}`)?.focus();
+      notify("Reporting line saved.");
+    });
+  });
+
   blocker.addEventListener("change", () => {
     options(prerequisite, openBlockers.filter(item => item.id !== blocker.value), "Select a blocker");
   });
@@ -225,6 +282,7 @@ export function workspaceDashboard({ request, workspacePath, run, notify, openRe
   return {
     load,
     loadTickets,
+    loadPeople,
     showView(hash) {
       const requested = hash.slice(1);
       const active = headings.has(requested) ? requested : "overview";
@@ -232,6 +290,11 @@ export function workspaceDashboard({ request, workspacePath, run, notify, openRe
       for (const link of links) {
         if (link.dataset.dashboardLink === active) link.setAttribute("aria-current", "page");
         else link.removeAttribute("aria-current");
+      }
+      if (active === "people") {
+        const person = new URLSearchParams(location.search).get("person");
+        const profile = person && byId(`roster-${person}`);
+        if (profile) requestAnimationFrame(() => profile.focus());
       }
       return byId(headings.get(active) ?? "overview-title");
     },
