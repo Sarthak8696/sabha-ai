@@ -14,7 +14,7 @@ from fastapi.responses import FileResponse
 from pydantic import AwareDatetime, BaseModel, Field, StringConstraints, field_validator
 
 from sabha.connectors.registry import ConnectorRegistration, build_jira
-from sabha.storage.dashboard import DashboardItemNotFound, WorkspaceDashboard
+from sabha.storage.dashboard import DashboardItemNotFound, DependencyCycle, WorkspaceDashboard
 
 
 COOKIE = "sabha_admin"
@@ -188,6 +188,8 @@ def admin_routes(control, rooms, *, allow_local_http=False):
                 WorkspaceDashboard(rooms, account_id).set_dependency(blocker_id, waits_for_id, dependency.linked)
             except DashboardItemNotFound:
                 raise HTTPException(404, "Both blockers must be open in this workspace.") from None
+            except DependencyCycle as error:
+                raise HTTPException(409, str(error)) from None
 
     @router.get("/api/admin/workspaces/{account_id}/dashboard/tickets/{name}")
     def recent_tickets(account_id: UUID, name: Identifier, response: Response,

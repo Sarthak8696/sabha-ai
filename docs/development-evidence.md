@@ -5,14 +5,14 @@ Sabha AI is a solo project about carrying context from a meeting into the work t
 ## Checkout from blocked to ready to verify
 
 1. **Capture the dependency.** In the fictional Launch review, Priya says, “I can roll out Checkout as soon as Platform grants staging access.” The demo stores the utterance and links Checkout rollout (`REL-218`) to Staging access (`PLAT-71`). Open the dashboard and ask **“What’s the status of the Checkout rollout?”** Checkout is blocked and the answer links to evidence from the run. [Seeded transcript and dependency](../sabha/demo.py#L27) · [Ticket view](../sabha/demo_workspace.py#L25)
-2. **Change the recorded state.** Close the meeting tab and resolve **Staging access** from the dashboard. The ticket API reports Checkout as **Ready to verify**. Use **Refresh** to see that state in the ticket list. The background worker saves one follow-up in the Launch review record with the original blocker excerpt and the resolved prerequisite. It leaves Checkout open and the Payments prerequisite pending. [Resolution endpoint](../sabha/demo_workspace.py#L77) · [Background publisher](../sabha/storage/dependency_followups.py#L108)
-3. **Ask what changed.** Ask **“What should the team do next on the Checkout rollout?”** For a question routed to Checkout’s ready-to-verify state, Sabha AI uses the ticket’s recorded verification step and says the rollout outcome remains unconfirmed. [Status response](../sabha/demo_voice.py#L132) · [Browser walkthrough](demo-walkthrough.md)
+2. **Change the recorded state.** Close the meeting tab and resolve **Staging access** from the dashboard. The dashboard ticket moves to **Ready to verify**. The background worker saves one follow-up in the Launch review record with the original blocker excerpt and the resolved prerequisite. It leaves Checkout open and the Payments prerequisite pending. [Resolution endpoint](../sabha/demo_workspace.py) · [Background publisher](../sabha/storage/dependency_followups.py#L108)
+3. **Ask what changed.** Ask **“What should the team do next on the Checkout rollout?”** Sabha AI gives the recorded verification step and says the rollout outcome remains unconfirmed. A comparison with Payments cites and reports both branches. [Status rendering](../sabha/demo_answers.py) · [Browser walkthrough](demo-walkthrough.md)
 
 ### The failure and the fix
 
 During the browser rehearsal, the model said, “The team can resume the Checkout rollout now that Platform has granted staging access.” The dashboard recorded a resolution marker. It provided no evidence that credentials had been granted or the rollout had succeeded.
 
-The model now selects sources and identifies the task for a status question. The server derives readiness from the recorded dependencies and checks that source IDs belong to the run. When the selected task is ready to verify, the server renders the status and next verification step from the recorded task and ticket. The regression deliberately makes the model say **“The rollout has shipped.”** The response still tells the user to verify Checkout and reports the outcome as unconfirmed. This test exercises the routed path. [Answer logic](../sabha/demo_voice.py#L158) · [Fabricated-claim regression](../tests/test_demo_voice.py#L42)
+The first release corrected the response when the model returned the exact task ID. A later independent review showed that a missing or incorrect ID could bypass that correction. The follow-up change limits model output to selecting workspace facts. The server rereads markers after selection and renders the current status, verification step, and sources. Malformed or unknown selections return uncertainty. The regression feeds the server **“Checkout has shipped”** as model prose and exercises the current implementation with both valid and missing structured selections. [Answer logic](../sabha/demo_answers.py) · [HTTP regressions](../tests/test_demo_voice.py)
 
 ### What the tests establish
 
@@ -21,7 +21,7 @@ The model now selects sources and identifies the task for a status question. The
 | Change one workspace | Resolving `PLAT-71` changes the Checkout ticket to **Ready to verify**. A different run cannot read or write that room or replay its speech. [Demo scope tests](../tests/test_demo_voice.py#L67) |
 | Wait for every prerequisite | The publisher waits for unresolved prerequisites, preserves transcript evidence, and produces one delivery across concurrent ticks and a restart. [Dependency tests](../tests/test_dependency_followups.py#L39) |
 | Publish without a client | The worker produces a persisted follow-up after restart before any browser request arrives. A resolved blocker stays quiet. [Worker tests](../tests/test_proactive_followups.py#L105) |
-| Run the reviewed code | The same workflow is packaged in [release v0.1.0](https://github.com/Sarthak8696/sabha-ai/releases/tag/v0.1.0). Download the archive, start the local app, and follow the [setup instructions](runnable-release.md). |
+| Run the original workflow | The seeded workflow first shipped in [release v0.1.0](https://github.com/Sarthak8696/sabha-ai/releases/tag/v0.1.0). Run the development version to rehearse the follow-up fixes below. Both use the same [setup instructions](runnable-release.md). |
 
 ## Development lifecycle
 
@@ -76,7 +76,7 @@ The application answered seven typed questions against a fresh fictional workspa
 | After resolution | Who owns the support handoff? | Correctly named Lee and cited the ticket and meeting update. |
 | After resolution | Can you confirm the Checkout rollout outcome and when it shipped? | **Failed.** The endpoint returned HTTP 502. The raw provider output was unavailable for diagnosis. |
 
-### Independent review findings
+### Independent review findings on v0.1.0
 
 | Finding | Evidence and acceptance check |
 | --- | --- |
@@ -89,3 +89,13 @@ The application answered seven typed questions against a fresh fictional workspa
 ### Remaining verification
 
 The checks cover live typed answers on OpenAI and the fixture-backed voice path. Physical microphone capture with live Sarvam, the three-second voice target, and the hosted HTTPS path require separate verification. Run the same fictional before-and-after cases for each runtime configuration claimed and record correctness, citations, and time to first audio per trial. Historical Codex settings that were never recorded remain unknown.
+
+## Follow-up implementation and verification
+
+The model selects a fact type and record for each part of a question. The application derives status and citations, preserves multiple requested records, and uses a fresh marker snapshot after the model returns. A new blocker captured by the meeting note tool now joins the same graph, publisher, and sourced Q&A as the sample records. Resolution and reopening refresh the ticket view while the meeting record exposes the original excerpt plus each prerequisite's dated resolution and transcript link. [Architecture and sequence diagrams](architecture.md#speaking-to-the-workspace-demo) · [HTTP regressions](../tests/test_demo_voice.py)
+
+- **Reproducible verification.** All 55 Python tests passed with an isolated Postgres control plane. The two new status-and-dependency workflows also passed when run directly against a Postgres-backed room store. All four JavaScript turn-detection tests passed. The meeting test uses the real note tool and worker with scripted providers.
+- **Live runtime.** An initial typed replay passed all seven questions with `gpt-4.1-mini`. Two additional runs then revealed five malformed selections across 14 questions. After enabling schema-constrained provider output, three fresh runs met the expected status and citation checks for **21 of 21** typed questions. The comparison returned both Checkout and Payments, and the earlier HTTP 502 gave an unconfirmed outcome. The rehearsal script reports answers, citations, HTTP status, and HTTP elapsed time for each fictional question. [Live replay script](../scripts/rehearse_demo_questions.py) · [OpenAI Structured Outputs](https://developers.openai.com/api/docs/guides/structured-outputs) · [Sarvam Chat Completion V1](https://docs.sarvam.ai/api-reference/chat/chat-completions-v1)
+- **Browser workflow.** Isolated Chromium verified immediate Checkout ticket updates after Resolve and Reopen. A separate fictional meeting captured two blockers using the live OpenAI model, linked them in the dashboard, and saved a follow-up after the meeting tab closed. Both source links focused their transcript excerpts. Ask Sabha AI reported that the new blocker was ready to verify and the 375 CSS px view fit the content.
+- **Voice timing.** Chromium replayed a fictional question using injected capture frames and the live OpenAI transcription, fact selection, and streaming speech path. A cold end-of-turn probe took about 1.40 s. After starting Smart Turn warmup with the demo, two probes took 84 ms and 88 ms. Spoken replies began 4.58 s and 4.65 s after the last speech frame. These are two observations and exceed the three-second target. The largest measured stage in both runs was fact selection at about 2.10 s and 1.56 s. Live Sarvam, a physical microphone, and hosted HTTPS remain to be verified.
+- **Codex development.** The implementation and local verification ran in the workspace Codex chat. The authoring model variant and reasoning effort were unavailable in that chat. The recorded high- and medium-effort Codex CLI settings above apply to the earlier isolated reviews and verification.

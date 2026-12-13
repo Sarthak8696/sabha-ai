@@ -1,11 +1,12 @@
 """Fictional workspace records and admin endpoints for the competition demo."""
 
+from collections import defaultdict
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException
 
-from sabha.admin import DashboardMarker, WorkspaceSettings
-from sabha.storage.dashboard import DashboardItemNotFound, WorkspaceDashboard
+from sabha.admin import BlockerDependency, DashboardMarker, WorkspaceSettings
+from sabha.storage.dashboard import DashboardItemNotFound, DependencyCycle, PendingDependencies, WorkspaceDashboard
 
 
 TICKETS = (
@@ -22,24 +23,37 @@ VERIFICATION_STEPS = {
 }
 
 
-def demo_tickets(demo_id, state, created_at):
+def project_blocker_status(state):
+    records = {item["id"]: item for item in (*state["tasks"], *state["approvals"])}
+    dependencies = defaultdict(list)
+    for edge in state["edges"]:
+        if edge["approval_id"] in records:
+            dependencies[edge["task_id"]].append(edge["approval_id"])
+    for item in records.values():
+        linked = dependencies[item["id"]]
+        pending = [item_id for item_id in linked if not records[item_id]["resolved_at"]]
+        if pending:
+            status = "waiting"
+        elif item["resolved_at"]:
+            status = "resolved"
+        else:
+            status = "ready_to_recheck" if linked else "open"
+        item.update(status=status, waiting_for=pending, dependency_ids=linked)
+
+
+def demo_tickets(demo_id, state, created_at, review_room_id):
     approvals = {item["title"]: item for item in state["approvals"]}
-    tasks = {item["title"]: item for item in state["tasks"]}
-    markers = {item["id"]: bool(item["resolved_at"]) for item in approvals.values()}
+    tasks = {item["title"]: item for item in state["tasks"] if item["room_id"] == review_room_id}
     tickets = []
     for key, title, owner, status, description in TICKETS:
-        if title in approvals and approvals[title]["resolved_at"]:
-            status = "Resolved"
-        elif title in tasks:
-            task = tasks[title]
-            links = [edge["approval_id"] for edge in state["edges"] if edge["task_id"] == task["id"]]
-            if task["resolved_at"]:
-                status = "Resolved"
-            elif links and all(markers.get(item) for item in links):
-                status = "Ready to verify"
+        blocker = tasks.get(title) or approvals.get(title)
+        if blocker:
+            status = {"waiting": "Blocked", "resolved": "Resolved", "ready_to_recheck": "Ready to verify"}.get(
+                blocker["status"], status,
+            )
         tickets.append({"id": key, "key": key, "title": title, "owner": owner, "status": status,
                         "description": description, "quote": description, "created_at": created_at,
-                        "task_id": tasks[title]["id"] if title in tasks else None,
+                        "task_id": blocker["id"] if blocker else None,
                         "verification_step": VERIFICATION_STEPS.get(key),
                         "url": f"/admin?run={demo_id}&ticket={key}#overview"})
     return tickets
@@ -77,8 +91,20 @@ def demo_workspace_routes(store, read_state, voice_config):
     def mark_item(demo_id: UUID, item_id: UUID, marker: DashboardMarker):
         read_state(store, str(demo_id))
         try:
-            WorkspaceDashboard(store, demo_id).mark(item_id, marker.marked)
+            WorkspaceDashboard(store, demo_id).mark(item_id, marker.marked, require_clear_dependencies=True)
         except DashboardItemNotFound:
             raise HTTPException(404, "Workspace item not found.") from None
+        except PendingDependencies:
+            raise HTTPException(409, "Resolve this blocker's open prerequisites first.") from None
+
+    @router.put("/dashboard/dependencies/{blocker_id}/{waits_for_id}", status_code=204)
+    def link_blockers(demo_id: UUID, blocker_id: UUID, waits_for_id: UUID, link: BlockerDependency):
+        read_state(store, str(demo_id))
+        try:
+            WorkspaceDashboard(store, demo_id).set_dependency(blocker_id, waits_for_id, link.linked)
+        except DashboardItemNotFound:
+            raise HTTPException(404, "Both blockers must be open in this workspace.") from None
+        except DependencyCycle as error:
+            raise HTTPException(409, str(error)) from None
 
     return router

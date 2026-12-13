@@ -12,10 +12,10 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 
 from sabha.demo_voice import (_reserve_provider_starts, configured_daily_limit, demo_voice_configured, demo_voice_routes,
                               initialize_demo_voice)
-from sabha.demo_workspace import demo_tickets, demo_workspace_routes
+from sabha.demo_workspace import demo_tickets, demo_workspace_routes, project_blocker_status
 from sabha.followups import publish_dependency_followups, utc_now
-from sabha.providers.turn import end_of_turn
-from sabha.storage.dashboard import WorkspaceDashboard, dashboard_item_id
+from sabha.providers.turn import end_of_turn, load_smart_turn
+from sabha.storage.dashboard import PendingDependencies, WorkspaceDashboard, dashboard_item_id
 from sabha.storage.rooms import RoomNotFound, RoomStore
 from sabha.web import BrowserAssets, configured_model, configured_speech, configured_transcriber, create_app
 
@@ -50,6 +50,12 @@ def create_demo_app(store=None, poll_seconds=0.3, *, voice_enabled=None, model=c
                 logger.warning("Demo follow-up sweep failed (%s)", type(error).__name__)
             await asyncio.sleep(poll_seconds)
 
+    async def warm_turn_detector():
+        try:
+            await asyncio.to_thread(load_smart_turn)
+        except Exception as error:
+            logger.warning("Smart Turn warmup failed (%s)", type(error).__name__)
+
     @asynccontextmanager
     async def lifespan(_):
         if not store.postgres_dsn:
@@ -58,9 +64,14 @@ def create_demo_app(store=None, poll_seconds=0.3, *, voice_enabled=None, model=c
         if voice_enabled:
             initialize_demo_voice(store)
         worker = asyncio.create_task(run_worker())
+        warmup = asyncio.create_task(warm_turn_detector()) if voice_enabled and score_turn is end_of_turn else None
         try:
             yield
         finally:
+            if warmup:
+                warmup.cancel()
+                with suppress(asyncio.CancelledError):
+                    await warmup
             worker.cancel()
             with suppress(asyncio.CancelledError):
                 await worker
@@ -127,7 +138,10 @@ def create_demo_app(store=None, poll_seconds=0.3, *, voice_enabled=None, model=c
         state = demo_state(store, str(demo_id))
         if str(blocker_id) not in {item["id"] for item in state["approvals"]}:
             raise HTTPException(404, "Approval not found in this demo.")
-        WorkspaceDashboard(store, str(demo_id)).mark(blocker_id, True)
+        try:
+            WorkspaceDashboard(store, demo_id).mark(blocker_id, True, require_clear_dependencies=True)
+        except PendingDependencies:
+            raise HTTPException(409, "Resolve this blocker's open prerequisites first.") from None
 
     def room_access(request, room_id, workspace_id):
         if not workspace_id or request.query_params.get("demoRun") != workspace_id:
@@ -170,28 +184,29 @@ def demo_state(store, demo_id):
     room_ids = demo_room_ids(store, demo_id)
     board = WorkspaceDashboard(store, demo_id)
     review = store.workspace_meeting(demo_id, room_ids[REVIEW])
-    approvals = store.workspace_meeting(demo_id, room_ids[APPROVALS])
     with store.connect() as db:
-        items = board.items(db)
+        db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY" if store.postgres_dsn else "BEGIN")
+        items = board.items(db, include_evidence=True)
         edges = store.execute(db, f"""SELECT blocker_id, waits_for_id FROM {board.dependencies}
             WHERE workspace_id = ? ORDER BY blocker_id, waits_for_id""", (demo_id,)).fetchall()
-    quotes = {item["id"]: item["body"] for room in (review, approvals) for item in room["messages"]}
-    groups = {room_ids[REVIEW]: [], room_ids[APPROVALS]: []}
+    tasks, approvals = [], []
     for item in sorted(items.values(), key=lambda item: (item["created_at"], item["id"])):
-        if item["kind"] != "blocker" or item["room_id"] not in groups:
+        if item["kind"] != "blocker" or not item["event_id"]:
             continue
-        groups[item["room_id"]].append({
+        group = approvals if item["room_id"] == room_ids[APPROVALS] else tasks
+        group.append({
             "id": item["id"], "title": item["body"], "room_id": item["room_id"],
             "event_id": item["event_id"], "speaker": item["speaker"],
-            "quote": quotes[item["event_id"]], "resolved_at": item["marked_at"],
+            "quote": item["quote"], "resolved_at": item["marked_at"],
         })
     state = {
-        "tasks": groups[room_ids[REVIEW]], "approvals": groups[room_ids[APPROVALS]],
+        "tasks": tasks, "approvals": approvals,
         "edges": [{"task_id": task, "approval_id": approval} for task, approval in edges],
         "followups": review["followups"],
         "room_id": room_ids.get(LIVE_ROOM, room_ids[REVIEW]),
     }
-    state["tickets"] = demo_tickets(demo_id, state, review["created_at"])
+    project_blocker_status(state)
+    state["tickets"] = demo_tickets(demo_id, state, review["created_at"], room_ids[REVIEW])
     return state
 
 

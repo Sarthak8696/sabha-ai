@@ -37,7 +37,7 @@ export function workspaceDashboard({ request, workspacePath, run, notify, openRe
     const actions = node("div", null, "dashboard-entry-actions");
     const mark = button(label, () => void run(async () => {
       await request(`${workspacePath()}/dashboard/items/${item.id}`, "PUT", { marked });
-      await load();
+      await refreshDependencies();
       byId(heading).focus();
       const messages = { Resolve: "Blocker resolved.", Reopen: "Blocker reopened.", Pin: "Note pinned.", Unpin: "Note unpinned." };
       notify(messages[label]);
@@ -70,13 +70,13 @@ export function workspaceDashboard({ request, workspacePath, run, notify, openRe
         const pair = node("li", null, "dependency-target");
         const remove = button("Unlink", () => void run(async () => {
           await request(`${workspacePath()}/dashboard/dependencies/${blockerId}/${target.id}`, "PUT", { linked: false });
-          await load();
+          await refreshDependencies();
           byId("dependency-title").focus();
           notify("Dependency removed.");
         }));
         remove.setAttribute("aria-label", `Unlink ${blocked.body} from ${target.body}`);
         pair.append(source(target, target.body));
-        if (!demo) pair.append(remove);
+        pair.append(remove);
         waitingOn.append(pair);
       }
       const arrow = node("span", "→", "dependency-arrow");
@@ -112,17 +112,17 @@ export function workspaceDashboard({ request, workspacePath, run, notify, openRe
     renderGraph(data.dependencies);
   }
 
-  async function loadTickets() {
+  async function loadTickets({ focusTicket = true } = {}) {
     const requestId = ++ticketRequest;
     const connector = ticketConnector.value;
     const status = byId("ticket-status");
-    byId("recent-ticket-list").replaceChildren();
+    if (!demo) byId("recent-ticket-list").replaceChildren();
     byId("ticket-integrations").hidden = Boolean(connector);
     if (!connector && !demo) {
       status.textContent = "Enable a Jira connector for recent tickets.";
       return;
     }
-    status.textContent = "Loading Jira tickets…";
+    status.textContent = demo ? "Loading release tickets…" : "Loading Jira tickets…";
     try {
       const tickets = await request(demo ? "/tickets" : `${workspacePath()}/dashboard/tickets/${encodeURIComponent(connector)}`);
       if (requestId !== ticketRequest) return;
@@ -135,7 +135,7 @@ export function workspaceDashboard({ request, workspacePath, run, notify, openRe
           detail.open = new URLSearchParams(location.search).get("ticket") === ticket.key;
           detail.append(title, node("p", ticket.description));
           row.append(detail, node("p", `${ticket.status} · ${ticket.owner}`, "panel-note"));
-          if (detail.open) requestAnimationFrame(() => title.focus());
+          if (detail.open && focusTicket) requestAnimationFrame(() => title.focus());
           return row;
         }
         const link = node("a", `${ticket.key} · ${ticket.title}`);
@@ -151,6 +151,10 @@ export function workspaceDashboard({ request, workspacePath, run, notify, openRe
     }
   }
 
+  async function refreshDependencies() {
+    await Promise.all([load(), demo ? loadTickets({ focusTicket: false }) : null]);
+  }
+
   blocker.addEventListener("change", () => {
     options(prerequisite, openBlockers.filter(item => item.id !== blocker.value), "Select a blocker");
   });
@@ -158,7 +162,7 @@ export function workspaceDashboard({ request, workspacePath, run, notify, openRe
     event.preventDefault();
     void run(async () => {
       await request(`${workspacePath()}/dashboard/dependencies/${blocker.value}/${prerequisite.value}`, "PUT", { linked: true });
-      await load();
+      await refreshDependencies();
       byId("link-blockers").open = false;
       byId("dependency-title").focus();
       notify("Dependency linked.");

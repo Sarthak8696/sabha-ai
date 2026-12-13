@@ -18,6 +18,14 @@ On December 13, Chromium replayed the same spoken question before and after stag
 
 The dashboard-first browser rehearsal loaded six tickets, four blockers, and three pinned notes. It opened the real meeting room, then used live OpenAI for typed Checkout and search latency questions. Resolving staging access changed Checkout to ready for verification. The search citation opened the corresponding meeting transcript. The Q&A view fit at 375 CSS pixels.
 
+## Try a blocker from your own demo meeting
+
+1. Open the demo room and start in **Transcribe** mode. Enter a fictional update with a blocker. Have a second participant describe the prerequisite as a separate obstacle.
+2. Close the room and refresh the dashboard. Under **Blocker dependencies**, use **Link two blockers** to connect the work and the prerequisite, then resolve the prerequisite.
+3. Open the meeting record. The follow-up shows when the prerequisite was marked resolved and lets you open both transcript excerpts. Ask Sabha AI about the new blocker to see the current status and its sources.
+
+To repeat the typed acceptance cases against a voice-enabled server, run `python3 scripts/rehearse_demo_questions.py --base-url http://127.0.0.1:8001 --repeats 3`. The script creates a separate fictional workspace per run and reports HTTP elapsed time. Browser playback has its own timing check.
+
 ## Pick the voice by listening
 
 Compare Zarina, Simran, and Roopa with the same lines, volume, and playback device. Include a participant name, a short interruption, and one Hinglish line. Listen for believable emphasis and pauses, name pronunciation, and whether the cadence matches a calm colleague. Start the in-room test with Simran at `0.95` pace and compare it against your favorite clip at `1.0`. Try Eleven v4 Turbo as an output-only comparison if you have credentials and Sarvam still sounds flat. The initial Sarvam audition is unverified against live audio in this workspace. [Voice audition commands](../README.md#audition-the-room-voice) · [Sarvam voice catalog](https://docs.sarvam.ai/api/api-guides-tutorials/text-to-speech/voices) · [ElevenLabs models](https://elevenlabs.io/docs/overview/models)

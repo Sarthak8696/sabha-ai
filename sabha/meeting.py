@@ -49,6 +49,8 @@ TRANSCRIBE_INSTRUCTIONS = (
     "The meeting is in silent note-taking mode. Another person is leading. Do not reply to participants "
     "or try to run the meeting. Use the meeting note tool only for a clear decision, blocker, action item, "
     "or detail the participant explicitly asks to record. Skip routine updates, repeated notes, and uncertain details. "
+    "Write a blocker as a short label for the work or resource, such as 'Sandbox signing key'. "
+    "The original transcript already preserves the explanation and who spoke. "
     "Finish with no public reply."
 )
 TRANSCRIBE_FOLLOWUP_INSTRUCTIONS = (

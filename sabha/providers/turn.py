@@ -4,6 +4,7 @@ import os
 import wave
 from functools import lru_cache
 from io import BytesIO
+from threading import Lock
 
 SAMPLE_RATE = 16_000
 WINDOW_SECONDS = 8
@@ -11,6 +12,7 @@ MAX_PROBE_BYTES = SAMPLE_RATE * WINDOW_SECONDS * 2 + 44
 MODEL_REPO = "pipecat-ai/smart-turn-v3"
 MODEL_REVISION = "f766f81d3cfdf7737ac64aad813d91bbfd56bf93"
 MODEL_FILE = "smart-turn-v3.2-cpu.onnx"
+_load_lock = Lock()
 
 
 def read_probe(body: bytes) -> bytes:
@@ -26,7 +28,7 @@ def read_probe(body: bytes) -> bytes:
 
 
 @lru_cache(maxsize=1)
-def load_smart_turn():
+def _load_smart_turn():
     import onnxruntime as ort
     from huggingface_hub import hf_hub_download
     from transformers import WhisperFeatureExtractor
@@ -39,6 +41,11 @@ def load_smart_turn():
     options.inter_op_num_threads = 1
     session = ort.InferenceSession(path, sess_options=options, providers=["CPUExecutionProvider"])
     return session, WhisperFeatureExtractor(chunk_length=WINDOW_SECONDS)
+
+
+def load_smart_turn():
+    with _load_lock:
+        return _load_smart_turn()
 
 
 def end_of_turn(samples: bytes) -> bool:

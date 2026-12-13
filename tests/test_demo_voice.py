@@ -5,12 +5,14 @@ import wave
 from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 from pathlib import Path
+from time import monotonic, sleep
 from unittest.mock import patch
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
 
 from sabha.demo import create_demo_app
+from sabha.demo_answers import UNKNOWN_ANSWER
 from sabha.storage.rooms import RoomStore
 
 
@@ -29,28 +31,21 @@ class DemoVoiceTests(unittest.TestCase):
         self.store = RoomStore(Path(directory.name) / "demo.sqlite3")
         self.captured = []
         self.speech_inputs = []
-        self.bad_source = False
+        self.select = lambda context: [{"id": "REL-218", "field": "status"}]
+        self.note_titles = iter(())
 
     def model(self):
         return self
 
     def reply(self, messages, tools):
-        self.assertEqual(tools, [])
+        if tools:
+            if messages[-1]["role"] == "tool":
+                return {"content": ""}
+            return {"tool_calls": [{"id": "save", "function": {"name": "save_meeting_note",
+                    "arguments": json.dumps({"kind": "blocker", "body": next(self.note_titles)})}}]}
         context = json.loads(messages[-1]["content"])
         self.captured.append(context)
-        state = context["demo_state"]
-        checkout = next(task for task in state["tasks"] if task["title"] == "Checkout rollout")
-        access = next(approval for approval in state["approvals"] if approval["title"] == "Staging access")
-        ready = checkout["status"] == "ready_to_recheck"
-        self.assertEqual(bool(access["resolved_at"]), ready)
-        self.assertEqual(checkout["waiting_for"], [] if ready else [access["id"]])
-        answer = "Checkout is ready to recheck." if ready else "Checkout is waiting for staging access."
-        source_ids = [str(uuid4())] if self.bad_source else [checkout["id"], access["id"]]
-        result = {"answer": answer, "source_ids": source_ids}
-        if context["question"] == "Can we retry the Checkout rollout?":
-            result["answer"] = "The rollout has shipped."
-            result["status_task_id"] = checkout["id"]
-        return {"content": json.dumps(result)}
+        return {"content": json.dumps({"selections": self.select(context)})}
 
     def transcribe(self, path):
         self.assertEqual(path.read_bytes(), demo_wav())
@@ -61,7 +56,7 @@ class DemoVoiceTests(unittest.TestCase):
         return BytesIO(b"fixture audio")
 
     def client(self, enabled):
-        return TestClient(create_demo_app(self.store, voice_enabled=enabled, model=self.model,
+        return TestClient(create_demo_app(self.store, poll_seconds=0.02, voice_enabled=enabled, model=self.model,
                                           transcribe=self.transcribe, speech=self.speak, score_turn=bool))
 
     def test_live_demo_state_changes_voice_answer_and_keeps_audio_scoped(self):
@@ -72,12 +67,15 @@ class DemoVoiceTests(unittest.TestCase):
             headers = {"Content-Type": "audio/wav"}
             probe = client.post(route + "/voice/end-of-turn", content=demo_wav(), headers=headers)
             self.assertEqual(probe.json(), {"complete": True})
+            self.assertIn("smart_turn;dur=", probe.headers["Server-Timing"])
             result = client.post(route + "/voice", content=demo_wav(), headers=headers)
             self.assertEqual(result.status_code, 200, result.text)
+            self.assertIn("transcribe;dur=", result.headers["Server-Timing"])
+            self.assertIn("select_facts;dur=", result.headers["Server-Timing"])
             initial = result.json()
             self.assertEqual(initial["transcript"], "What is holding up Checkout?")
-            self.assertEqual(initial["answer"], "Checkout is waiting for staging access.")
-            self.assertEqual([item["quote"] for item in initial["sources"]],
+            self.assertEqual(initial["answer"], "Checkout rollout is blocked, waiting on Staging access.")
+            self.assertEqual([item["quote"] for item in initial["sources"][1:]],
                              [state["tasks"][0]["quote"], state["approvals"][0]["quote"]])
             self.assertEqual(client.get(route).json(), state)
             other = client.post("/api/demos").json()["id"]
@@ -93,6 +91,7 @@ class DemoVoiceTests(unittest.TestCase):
             self.assertIn("REL-218", [item["id"] for item in updated["sources"]])
             tts = client.get(updated["speech_url"])
             self.assertEqual(tts.headers["Content-Type"], "audio/mpeg")
+            self.assertIn("tts_headers;dur=", tts.headers["Server-Timing"])
             self.assertEqual(tts.content, b"fixture audio")
             self.assertEqual(self.speech_inputs, [updated["answer"]])
             self.assertEqual([item["question"] for item in self.captured],
@@ -109,8 +108,11 @@ class DemoVoiceTests(unittest.TestCase):
             result = client.post(route + "/voice", content=demo_wav(8000), headers={"Content-Type": "audio/wav"})
             self.assertEqual(result.status_code, 422)
             self.assertEqual(self.captured, [])
-            self.bad_source = True
-            self.assertEqual(client.post(route + "/ask", json={"text": "How is Checkout?"}).status_code, 502)
+            self.select = lambda context: [{"id": str(uuid4()), "field": "status"}]
+            answer = client.post(route + "/ask", json={"text": "How is Checkout?"})
+            self.assertEqual(answer.status_code, 200)
+            self.assertEqual(answer.json()["answer"], UNKNOWN_ANSWER)
+            self.assertEqual(answer.json()["sources"], [])
             self.assertEqual(self.speech_inputs, [])
 
     def test_dashboard_and_live_room_share_the_demo_scope(self):
@@ -133,10 +135,98 @@ class DemoVoiceTests(unittest.TestCase):
             self.assertEqual(checkout["status"], "Ready to verify")
             answer = client.post(f"/api/demos/{demo_id}/ask", json={"text": "What changed?"})
             self.assertEqual(answer.status_code, 200, answer.text)
-            self.assertEqual(answer.json()["answer"], "Checkout is ready to recheck.")
+            self.assertIn("Checkout rollout is ready to verify", answer.json()["answer"])
             context = self.captured[-1]["demo_state"]
             self.assertTrue(any("900 to 230" in item["quote"] for item in context["updates"]))
             self.assertEqual(len(context["tickets"]), 6)
+
+    def test_compare_two_tickets_and_recheck_markers_after_the_model_returns(self):
+        with self.client(True) as client:
+            base = "/api/demos/" + client.post("/api/demos").json()["id"]
+            state = client.get(base).json()
+            dashboard = base + "/workspace/dashboard/items/"
+            access = next(item for item in state["approvals"] if item["title"] == "Staging access")
+            checkout = next(item for item in state["tasks"] if item["title"] == "Checkout rollout")
+            self.assertEqual(client.put(dashboard + checkout["id"], json={"marked": True}).status_code, 409)
+            self.assertEqual(client.put(dashboard + access["id"], json={"marked": True}).status_code, 204)
+
+            def choose(context):
+                self.assertEqual(context["demo_state"]["tasks"][0]["status"], "ready_to_recheck")
+                self.assertEqual(client.put(dashboard + access["id"], json={"marked": False}).status_code, 204)
+                return [{"id": "REL-218", "field": "outcome"}, {"id": "PAY-104", "field": "status"}]
+
+            self.select = choose
+            reply = client.post(base + "/ask", json={"text": "Did Checkout ship, and can Payments move?"}).json()
+            self.assertIn("Checkout rollout is blocked, waiting on Staging access", reply["answer"])
+            self.assertIn("The outcome is still unconfirmed", reply["answer"])
+            self.assertIn("Payments smoke test is blocked, waiting on Security sign-off", reply["answer"])
+            self.assertEqual({item["key"] for item in reply["sources"] if "key" in item}, {"REL-218", "PAY-104"})
+            self.assertEqual({item["title"] for item in reply["sources"] if "key" not in item},
+                             {"Checkout rollout", "Payments smoke test", "Staging access", "Security sign-off"})
+
+    def test_legacy_or_malformed_model_output_cannot_assert_a_completion(self):
+        with self.client(True) as client:
+            base = "/api/demos/" + client.post("/api/demos").json()["id"]
+            for output in ('{"answer":"Checkout shipped","status_task_id":null}',
+                           '{"selections":[{"id":"REL-218","field":"status"}],"answer":"Checkout shipped"}',
+                           '{"selections":[{"id":"REL-218","field":"shipped"}]}', "invalid JSON"):
+                with self.subTest(output=output), patch.object(self, "reply", return_value={"content": output}):
+                    result = client.post(base + "/ask", json={"text": "Has Checkout shipped?"})
+                    self.assertEqual(result.status_code, 200)
+                    self.assertEqual(result.json()["answer"], UNKNOWN_ANSWER)
+                    self.assertEqual(result.json()["sources"], [])
+
+    def test_new_meeting_blockers_reach_dashboard_followup_and_questions(self):
+        self.note_titles = iter(["Receipt export rollout", "Receipt sandbox credentials"])
+        with self.client(True) as client:
+            demo_id = client.post("/api/demos").json()["id"]
+            base = f"/api/demos/{demo_id}"
+            workspace = base + "/workspace"
+            room_id = client.get(workspace).json()["room_id"]
+            room = f"/api/rooms/{room_id}"
+            scope = {"demoRun": demo_id}
+            participants = client.get(room, params=scope).json()["participants"]
+            self.assertEqual(client.post(room + "/start", params=scope, json={
+                "mode": "transcribe", "present_ids": [p["id"] for p in participants],
+            }).status_code, 200)
+            events = [str(uuid4()), str(uuid4())]
+            texts = ["I can’t release the receipt export until I have sandbox credentials.",
+                     "The sandbox credentials are still waiting for Security approval."]
+            for event, text, participant in zip(events, texts, participants):
+                response = client.post(room + "/messages", params=scope, json={
+                    "event_id": event, "text": text, "participant_id": participant["id"],
+                })
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertTrue(all(message["source"] == "chat" for message in response.json()["messages"]))
+            blockers = {item["event_id"]: item["id"] for item in client.get(workspace + "/dashboard").json()["blockers"]}
+            rollout, prerequisite = [blockers[event] for event in events]
+            edges = workspace + "/dashboard/dependencies/"
+            self.assertEqual(client.put(edges + f"{rollout}/{prerequisite}", json={"linked": True}).status_code, 204)
+            self.assertEqual(client.put(edges + f"{prerequisite}/{rollout}", json={"linked": True}).status_code, 409)
+            other = client.post("/api/demos").json()["id"]
+            self.assertEqual(client.put(f"/api/demos/{other}/workspace/dashboard/dependencies/{rollout}/{prerequisite}",
+                                        json={"linked": True}).status_code, 404)
+            self.select = lambda context: [{"id": rollout, "field": "status"}]
+            self.assertIn("waiting on Receipt sandbox credentials", client.post(base + "/ask", json={
+                "text": "What's blocking the receipt export?",
+            }).json()["answer"])
+            marker = workspace + f"/dashboard/items/{prerequisite}"
+            for _ in range(2):
+                self.assertEqual(client.put(marker, json={"marked": True}).status_code, 204)
+            record_url = workspace + f"/meetings/{room_id}"
+            until = monotonic() + 2
+            while not (followups := client.get(record_url).json()["followups"]) and monotonic() < until:
+                sleep(0.02)
+            (delivery,) = followups
+            self.assertEqual((delivery["event_id"], delivery["evidence"]), (events[0], texts[0]))
+            self.assertEqual([(item["event_id"], item["evidence"]) for item in delivery["dependencies"]],
+                             [(events[1], texts[1])])
+            reply = client.post(base + "/ask", json={"text": "Can we retry receipt export?"}).json()
+            self.assertIn("The blocker “Receipt export rollout” is ready to verify", reply["answer"])
+            self.assertEqual([item["event_id"] for item in reply["sources"]], events)
+            self.assertEqual(client.put(marker, json={"marked": False}).status_code, 204)
+            self.assertEqual(client.put(marker, json={"marked": True}).status_code, 204)
+            self.assertEqual(client.get(record_url).json()["followups"], [delivery])
 
     def test_each_run_has_a_question_budget(self):
         with patch("sabha.demo_voice.QUESTIONS_PER_RUN", 1), self.client(True) as client:

@@ -57,7 +57,7 @@ function setForm(form, opener, cancel) {
   });
 }
 
-function renderRecord(meeting, eventId, roomURL) {
+function renderRecord(meeting, eventId, roomURL, openSource) {
   const mode = meeting.meeting?.mode === "facilitator" ? "Facilitator" : "Transcribe";
   element("record-title").textContent = meeting.title;
   element("record-meta").textContent = [todayFormat.format(new Date(meeting.created_at)),
@@ -86,7 +86,19 @@ function renderRecord(meeting, eventId, roomURL) {
     const item = node("li");
     item.append(node("strong", "Sabha AI follow-up"), node("p", update.body));
     const source = sourceEntries.get(update.event_id);
-    if (source) item.append(action("View source", () => source.focus()));
+    if (source) item.append(action("View blocker excerpt", () => source.focus()));
+    for (const dependency of update.dependencies ?? []) {
+      const date = node("time", todayFormat.format(new Date(dependency.resolved_at)));
+      date.dateTime = dependency.resolved_at;
+      const detail = node("p");
+      detail.append(`${dependency.body} · Marked resolved `, date);
+      const open = action(`View ${dependency.body} excerpt`, () => {
+        const local = sourceEntries.get(dependency.event_id);
+        if (local) local.focus();
+        else openSource(dependency.room_id, dependency.event_id);
+      });
+      item.append(detail, open);
+    }
     noteRows.push(item);
   }
   for (const update of meeting.standup?.updates ?? []) {
@@ -112,7 +124,7 @@ export function meetingLibrary({ request, workspacePath, run, notify, openMeetin
   async function openRecord(roomId, eventId) {
     const details = await request(workspacePath() + "/meetings/" + encodeURIComponent(roomId));
     openMeetings();
-    renderRecord(details, eventId, roomURL);
+    renderRecord(details, eventId, roomURL, (id, source) => void run(() => openRecord(id, source)));
   }
 
   function loadMeetings() {

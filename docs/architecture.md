@@ -31,6 +31,7 @@ flowchart TB
         Demo["demo.py · isolated seeded workspace and live room"]
         DemoWorkspace["demo_workspace.py · fictional tickets and workspace API"]
         DemoVoice["demo_voice.py · grounded questions and scoped playback"]
+        DemoAnswers["demo_answers.py · fact selection and status rendering"]
         Meeting["meeting.py · meeting modes, timed events, and turn processing"]
         Worker["followups.py · extraction and due review worker"]
         Dependencies["dependency_followups.py · workspace graph and resolution publisher"]
@@ -56,7 +57,7 @@ flowchart TB
         Demo --> DemoWorkspace
         DemoVoice --> TurnModel
         DemoVoice --> Speech
-        DemoVoice --> Chat
+        DemoVoice --> DemoAnswers --> Chat
         Meeting --> Chat
         Meeting --> Agent
         CLI --> Agent
@@ -90,7 +91,7 @@ flowchart TB
     Worker --> Dependencies
     Dependencies -->|"Evidence-linked deliveries"| Rooms
     Demo -->|"Same room repository and markers"| DemoRooms
-    DashboardUI <-->|"Fictional dashboard and ticket reads"| DemoWorkspace
+    DashboardUI <-->|"Dashboard, tickets, blocker links and resolution markers"| DemoWorkspace
     DemoWorkspace --> DemoRooms
     Demo -->|"Run-scoped browser room routes"| API
     Demo -->|"Background tick, dependency publication only"| Dependencies
@@ -124,7 +125,8 @@ flowchart TB
 | [Meeting workflow](../sabha/meeting.py) | Meeting startup, roster selection, silence events, intent classification, tool selection, and committing each room turn. It has no FastAPI dependency. |
 | [Blocker follow-ups](../sabha/followups.py) | An opt-in server worker extracts blocker changes from finalized participant turns, reviews open blockers when due, and records in-app follow-ups. Model output needs an exact transcript excerpt and can resolve only known local blocker IDs. |
 | [Dependency publication](../sabha/storage/dependency_followups.py) | Observes workspace blocker graph resolution, rechecks all current prerequisites and targets under room locks, and records one evidence-linked update per downstream blocker. |
-| [Workspace demo](../sabha/demo.py) | Loads the shared dashboard with fictional workspace records in a separate SQLite database. It mounts the live meeting routes with run-scoped access and runs the dependency publisher. Ask Sabha AI reads seeded tickets, persisted state, and recent meeting utterances. |
+| [Workspace demo](../sabha/demo.py) | Loads the shared dashboard into an isolated workspace. It mounts the live meeting routes with run-scoped access and runs the dependency publisher. New transcript-backed blockers can enter the graph and the Q&A alongside seeded records. |
+| [Workspace answers](../sabha/demo_answers.py) | Asks the configured model to select record IDs and fact types. Renders claims and their sources from workspace state read after model selection. |
 | [Agent runtime](../sabha/agent.py) | The model contract, tool schemas, dispatch, result feedback, shared tool budget, and optional delegation. |
 | [Skills](../sabha/skills/) | Python classes that expose tools. Standup owns turn order. Meeting notes and the scratchpad own different kinds of saved context. |
 | [Providers](../sabha/providers/) | Chat and audio HTTP calls. Chat adapters share a Chat Completions request format. The application holds provider keys server-side. |
@@ -277,6 +279,8 @@ sequenceDiagram
     participant D as Room database
     participant W as Dependency publisher
     participant R as Follow-ups panel
+    U->>B: Link an open meeting blocker to its prerequisite
+    B->>D: Validate the workspace and reject dependency cycles
     U->>B: Mark upstream blocker resolved
     B->>D: Commit a workspace-scoped marker
     Note over W,D: Background tick with meeting tab closed
@@ -287,7 +291,7 @@ sequenceDiagram
     D-->>R: Follow-up and links to meeting and prerequisite sources
 ```
 
-The standalone `sabha.demo:app` creates an independent SQLite workspace per run in a separate demo database. It opens the shared admin dashboard in a demo configuration with seeded meeting records, blockers, pinned notes, and fictional tickets. The dashboard resolves blockers through `WorkspaceDashboard.mark`. Ticket readiness reflects the current dependency markers. The background publisher reads the same markers. **Open demo room** enters the normal meeting interface using the run ID to scope every room read and write. The private product admin and its Postgres control plane remain part of `sabha.web:app`. [Workspace demo](demo-walkthrough.md)
+The standalone `sabha.demo:app` creates an independent SQLite workspace per run in a separate demo database. The shared admin dashboard opens with seeded meeting records, blockers, pinned notes, and fictional tickets. **Open demo room** enters the normal meeting interface using the run ID to scope every room read and write. In Transcribe mode the normal note tool can save a newly reported blocker. The dashboard can link two open blockers from the run and refuses direct resolution while their prerequisites are pending. A reopened upstream marker takes precedence in the current readiness projection. The dashboard reloads both the graph and the ticket view after a write. The publisher uses the same persisted graph and markers. Meeting records show each prerequisite resolution time and its transcript link. The private product admin and its Postgres control plane remain part of `sabha.web:app`. [Workspace demo](demo-walkthrough.md)
 
 ### Speaking to the workspace demo
 
@@ -303,16 +307,18 @@ sequenceDiagram
     V->>S: Transcribe recorded question
     S-->>V: Question text
     V->>D: Read tickets, current blockers, approvals, and recent speaker updates
-    V->>M: Ask with the current structured state
-    M-->>V: Short answer and source IDs
-    V->>D: Save answer under scoped reply ID
+    V->>M: Submit question and workspace records
+    M-->>V: Selected record IDs and fact types
+    V->>D: Read current state again after model selection
+    V->>V: Render the facts and supporting records
+    V->>D: Save rendered answer under scoped reply ID
     V-->>B: Transcript, answer, sources and speech URL
     B->>V: Request this reply's audio
     V->>S: Synthesize after reserving playback usage
     S-->>B: MP3 chunks relayed by the voice API
 ```
 
-`SABHA_DEMO_VOICE=1` and configured server credentials enable the dashboard's **Ask Sabha AI** view. The browser reuses Smart Turn and interruptible playback from the room. The question path receives the current run's tickets and approvals, the dependency graph, and recent human transcript entries. It validates model-returned source IDs before displaying ticket and meeting links. For a status question routed to a task ready for verification, the server reports the recorded state and ticket verification step. The workspace dashboard owns approval writes. The demo saves reply text for playback and discards temporary audio after transcription. Per-run limits and the optional deployment-wide daily limit apply to the Q&A. Live room requests also reserve units against the deployment-wide budget. [Public deployment](demo-deployment.md)
+`SABHA_DEMO_VOICE=1` and configured server credentials enable the dashboard's **Ask Sabha AI** view. The browser reuses Smart Turn and interruptible playback from the room. A voice-enabled demo starts loading the Smart Turn model in the background. Typed and transcribed questions use the same path. The model can select up to three records and indicate whether the question needs status, outcome, ownership, or a quote. The server validates selections against the run, renders current state using the same projection as the ticket view, and adds the evidence used to support each claim. A marker can clear a dependency or mark a blocker resolved. Delivery and access outcomes remain unconfirmed without a separate record. Empty, malformed, and unrecognized selections produce a short uncertainty response. The demo saves rendered text for playback and discards temporary audio after transcription. `Server-Timing` reports turn detection, transcription, selection and time to speech provider response headers separately. Per-run limits and the optional deployment-wide daily limit apply to the Q&A. Live room requests also reserve units against the deployment-wide budget. [Public deployment](demo-deployment.md)
 
 ## 3. Intent, tools, and standup state
 
