@@ -1,7 +1,7 @@
 import { ReplyPlayback } from "./reply-playback.mjs";
 import { SpeechTurns, speechWav } from "./turn-detection.mjs";
 
-export function setupDemoVoice({ mic, label = mic.querySelector("span"), status, onTurn, detectTurn, onError, onSpeech }) {
+export function setupDemoVoice({ mic, label = mic.querySelector("span"), status, onTurn, detectTurn, onError, onSpeech, canStart }) {
   const supported = Boolean(navigator.mediaDevices?.getUserMedia && window.AudioWorkletNode && window.AudioContext);
   const playback = new ReplyPlayback(render);
   const queue = [];
@@ -85,7 +85,7 @@ export function setupDemoVoice({ mic, label = mic.querySelector("span"), status,
   }
 
   async function start() {
-    if (!supported || opening) return;
+    if (!supported || opening || (canStart && !canStart())) return;
     opening = true;
     const version = ++captureVersion;
     render();

@@ -10,8 +10,8 @@ from uuid import UUID, uuid4
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 
-from sabha.demo_voice import (_reserve_provider_starts, configured_daily_limit, demo_voice_configured, demo_voice_routes,
-                              initialize_demo_voice)
+from sabha.demo_voice import (_reserve_provider_starts, configured_daily_limit, demo_voice_configuration_issue,
+                              demo_voice_routes, initialize_demo_voice)
 from sabha.demo_workspace import demo_tickets, demo_workspace_routes, project_blocker_status
 from sabha.followups import publish_dependency_followups, utc_now
 from sabha.providers.turn import end_of_turn, load_smart_turn
@@ -39,8 +39,12 @@ def create_demo_app(store=None, poll_seconds=0.3, *, voice_enabled=None, model=c
     if store is None:
         data = Path(os.getenv("SABHA_DATA_DIR", ".sabha"))
         store = RoomStore(data / "competition-demo.sqlite3")
+    disabled_reason = "Chat and voice are disabled for this demo."
     if voice_enabled is None:
-        voice_enabled = os.getenv("SABHA_DEMO_VOICE") == "1" and demo_voice_configured()
+        voice_enabled = False
+        if os.getenv("SABHA_DEMO_VOICE") == "1":
+            disabled_reason = demo_voice_configuration_issue()
+            voice_enabled = disabled_reason is None
     daily_limit = configured_daily_limit() if voice_enabled else None
 
     async def run_worker():
@@ -90,6 +94,7 @@ def create_demo_app(store=None, poll_seconds=0.3, *, voice_enabled=None, model=c
     app.include_router(demo_voice_routes(
         store, voice_enabled, lambda demo_id: demo_room_ids(store, demo_id)[REVIEW],
         lambda demo_id: question_state(store, demo_id), model, transcribe, speech, score_turn, daily_limit,
+        disabled_reason=disabled_reason,
     ))
 
     @app.exception_handler(RoomNotFound)
@@ -154,7 +159,7 @@ def create_demo_app(store=None, poll_seconds=0.3, *, voice_enabled=None, model=c
         units = {"messages": 1, "audio": 2, "speech": 1}.get(endpoint, 0)
         if units:
             if not voice_enabled:
-                raise HTTPException(503, "The server's voice and agent providers are disabled for this demo.")
+                raise HTTPException(503, disabled_reason)
             with store.turn(room_id) as room:
                 _reserve_provider_starts(room, daily_limit, units)
 

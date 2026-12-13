@@ -15,12 +15,13 @@ export function workspaceQuestions({ demoId, openRecord }) {
   const replies = find("ask-replies");
   const input = find("workspace-question");
   const submit = find("workspace-ask-submit");
-  const controls = find("workspace-ask-controls");
+  const mic = find("workspace-mic");
   const availability = find("workspace-ask-availability");
   const examples = [...ask.querySelectorAll("[data-question]")];
   const status = find("workspace-voice-status");
   const error = find("workspace-ask-error");
   let sending = false;
+  let available = false;
 
   const viewport = window.visualViewport;
   function sizeForKeyboard() {
@@ -39,10 +40,14 @@ export function workspaceQuestions({ demoId, openRecord }) {
 
   const base = () => `/api/demos/${encodeURIComponent(demoId())}`;
   const showError = value => { error.textContent = value?.message ?? ""; };
+  function canAsk() {
+    if (!available) availability.focus({ preventScroll: true });
+    return available;
+  }
   const nearLatest = () => scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 96;
   const scrollToLatest = () => { scroll.scrollTop = scroll.scrollHeight; };
   const voice = setupDemoVoice({
-    mic: find("workspace-mic"), status, onError: showError,
+    mic, status, onError: showError, canStart: canAsk,
     onSpeech(speaker) { ask.dataset.speaking = speaker; },
     async onTurn(body, signal) {
       showError();
@@ -110,26 +115,26 @@ export function workspaceQuestions({ demoId, openRecord }) {
     if (actions.childElementCount) response.append(actions);
   }
 
-  function updateSend() {
-    submit.disabled = sending || !input.value.trim();
-  }
-
-  input.addEventListener("input", updateSend);
   for (const example of examples) {
     example.addEventListener("click", () => {
       input.value = example.dataset.question;
-      updateSend();
       input.focus();
     });
   }
   find("workspace-ask-form").addEventListener("submit", async event => {
     event.preventDefault();
     const text = input.value.trim();
-    if (!text || submit.disabled || controls.disabled) return;
+    if (sending) return;
+    if (!text) {
+      showError(new Error("Type a question to send it."));
+      input.focus();
+      return;
+    }
+    if (!canAsk()) return;
     showError();
     input.value = "";
     sending = true;
-    updateSend();
+    submit.disabled = true;
     const turn = addTurn(text);
     scrollToLatest();
     try {
@@ -145,24 +150,26 @@ export function workspaceQuestions({ demoId, openRecord }) {
       showError(cause);
     } finally {
       sending = false;
-      updateSend();
+      submit.disabled = false;
     }
   });
 
   return {
     stop: voice.stop,
     async checkAvailability() {
+      let detail;
       try {
-        const { available } = await request("/api/demo/voice");
-        controls.disabled = !available;
-        for (const example of examples) example.disabled = !available;
-        availability.hidden = available;
-        status.hidden = !available;
-        availability.textContent = "Chat and voice need a configured provider on this server.";
-      } catch (cause) {
-        availability.textContent = "Conversation is unavailable.";
-        showError(cause);
+        const result = await request("/api/demo/voice");
+        available = result.available === true;
+        detail = result.detail || "Chat and voice need a configured provider on this server.";
+      } catch {
+        available = false;
+        detail = "Couldn’t reach Sabha AI. Reload this page to try again.";
       }
+      availability.hidden = available;
+      availability.textContent = available ? "" : detail;
+      status.hidden = !available;
+      mic.setAttribute("aria-describedby", available ? status.id : availability.id);
     },
   };
 }

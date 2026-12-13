@@ -303,7 +303,7 @@ The standalone `sabha.demo:app` creates an independent SQLite workspace per run 
 
 ### Speaking to the workspace demo
 
-**Ask Sabha AI** opens a dedicated conversation view from the dashboard. The transcript scrolls independently of the bottom composer. The browser signals detected microphone speech and actual reply playback separately, and stops capture when leaving the view. Ticket and roster sources open in a separate tab. Meeting sources open the attributed transcript.
+**Ask Sabha AI** opens a dedicated conversation view from the dashboard. The transcript scrolls independently of the bottom composer. The browser signals detected microphone speech and actual reply playback separately, and stops capture when leaving the view. When provider setup is incomplete, the composer still accepts drafts and example questions. Send and the microphone focus the server's setup message before making a provider request or requesting microphone permission. Ticket and roster sources open in a separate tab. Meeting sources open the attributed transcript.
 
 ```mermaid
 sequenceDiagram

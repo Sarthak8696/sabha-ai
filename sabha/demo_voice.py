@@ -32,16 +32,19 @@ class DemoQuestion(BaseModel):
     text: str = Field(min_length=1, max_length=MAX_QUESTION_CHARACTERS)
 
 
-def demo_voice_configured():
+def demo_voice_configuration_issue():
     keys = {"sarvam": "SARVAM_API_KEY", "openai": "OPENAI_API_KEY", "elevenlabs": "ELEVENLABS_API_KEY"}
     model = os.getenv("SABHA_AGENT_PROVIDER", "sarvam")
     stt = os.getenv("SABHA_STT_PROVIDER", "sarvam")
     tts = os.getenv("SABHA_TTS_PROVIDER", "sarvam")
     if model not in ("sarvam", "openai") or stt not in ("sarvam", "openai") or tts not in keys:
-        return False
+        return "Check the agent, transcription, and speech provider settings in the server environment."
+    missing = [key for key in dict.fromkeys(keys[provider] for provider in (model, stt, tts)) if not os.getenv(key)]
     if tts == "elevenlabs" and not os.getenv("ELEVENLABS_VOICE_ID"):
-        return False
-    return all(os.getenv(keys[provider]) for provider in (model, stt, tts))
+        missing.append("ELEVENLABS_VOICE_ID")
+    if missing:
+        return f"Set {' and '.join(missing)} in the server environment, then restart Sabha AI."
+    return None
 
 
 def configured_daily_limit():
@@ -130,12 +133,13 @@ def _validate_question_audio(data):
             raise wave.Error("Expected complete recording within the duration limit")
 
 
-def demo_voice_routes(store, enabled, room_for_demo, read_demo, model, transcribe, speech, score_turn, daily_limit=None):
+def demo_voice_routes(store, enabled, room_for_demo, read_demo, model, transcribe, speech, score_turn, daily_limit=None,
+                      *, disabled_reason):
     router = APIRouter()
 
     def voice_room(demo_id):
         if not enabled:
-            raise HTTPException(503, "Voice questions are disabled for this demo.")
+            raise HTTPException(503, disabled_reason)
         return room_for_demo(demo_id)
 
     def respond(demo_id, room_id, reply_id, transcript, timings):
@@ -165,7 +169,7 @@ def demo_voice_routes(store, enabled, room_for_demo, read_demo, model, transcrib
     @router.get("/api/demo/voice")
     def voice_status(response: Response):
         response.headers["Cache-Control"] = "no-store"
-        return {"available": enabled}
+        return {"available": True} if enabled else {"available": False, "detail": disabled_reason}
 
     @router.post("/api/demos/{demo_id}/voice/end-of-turn")
     async def score(demo_id: UUID, request: Request, response: Response):

@@ -97,7 +97,7 @@ body[data-admin-panel="ask"] :is(.content, #console) { max-width: none; margin: 
   white-space: normal;
 }
 .ask-examples button:hover:not(:disabled) { background: var(--paper); color: var(--accent); }
-.ask-examples button:disabled, .ask-composer :disabled { cursor: default; }
+.ask-composer :disabled { cursor: default; }
 
 .ask-replies { display: grid; gap: 1.6rem; list-style: none; margin-block: 0; padding: 1.3rem 0 1.15rem; }
 .ask-replies:empty { display: none; }
@@ -154,6 +154,16 @@ body[data-admin-panel="ask"] :is(.content, #console) { max-width: none; margin: 
   margin-inline: auto;
   padding-block: .5rem max(.85rem, env(safe-area-inset-bottom));
 }
+.ask-availability {
+  margin-block-end: .56rem;
+  padding: .58rem .82rem;
+  border: 1px solid var(--border);
+  border-radius: var(--control-radius);
+  background: var(--paper);
+  color: var(--ink);
+  font-size: .84rem;
+}
+.ask-availability:focus { outline: 2px solid var(--accent); outline-offset: 2px; }
 .ask-composer {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto auto;

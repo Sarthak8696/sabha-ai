@@ -267,25 +267,25 @@
                 <h2>What’s happening in your workspace?</h2>
                 <p>Ask about tickets, blockers, or meeting updates.</p>
                 <div class="ask-examples" aria-label="Example questions">
-                  <button type="button" data-question="What’s the status of the Checkout rollout?" disabled>Checkout status</button>
-                  <button type="button" data-question="What is blocking Payments?" disabled>Payments blockers</button>
-                  <button type="button" data-question="What improved search latency?" disabled>Search performance</button>
-                  <button type="button" data-question="Who owns the support handoff?" disabled>Support handoff</button>
+                  <button type="button" data-question="What’s the status of the Checkout rollout?">Checkout status</button>
+                  <button type="button" data-question="What is blocking Payments?">Payments blockers</button>
+                  <button type="button" data-question="What improved search latency?">Search performance</button>
+                  <button type="button" data-question="Who owns the support handoff?">Support handoff</button>
                 </div>
               </div>
               <ol class="ask-replies" id="ask-replies" aria-live="polite"></ol>
             </div>
             <footer class="ask-dock">
+              <p id="workspace-ask-availability" class="ask-availability" role="status" tabindex="-1">Checking conversation availability…</p>
               <form id="workspace-ask-form">
-                <fieldset id="workspace-ask-controls" class="ask-composer" disabled>
+                <fieldset id="workspace-ask-controls" class="ask-composer">
                   <legend class="sr-only">Ask Sabha AI</legend>
                   <label class="sr-only" for="workspace-question">Type a question</label>
                   <input id="workspace-question" type="text" maxlength="400" autocomplete="off" placeholder="Ask Sabha AI…" required>
-                  <button id="workspace-ask-submit" class="ask-send" type="submit" aria-label="Send question" title="Send question" disabled><svg class="ui-icon" aria-hidden="true"><use href="/assets/icons.svg#send"></use></svg></button>
+                  <button id="workspace-ask-submit" class="ask-send" type="submit" aria-label="Send question" title="Send question"><svg class="ui-icon" aria-hidden="true"><use href="/assets/icons.svg#send"></use></svg></button>
                   <button id="workspace-mic" class="primary ask-mic" type="button" aria-describedby="workspace-voice-status"><svg class="ui-icon ask-mic-start" aria-hidden="true"><use href="/assets/icons.svg#mic"></use></svg><svg class="ui-icon ask-mic-stop" aria-hidden="true"><use href="/assets/icons.svg#stop"></use></svg><span class="sr-only">Enable mic</span></button>
                 </fieldset>
               </form>
-              <p id="workspace-ask-availability" class="ask-status" role="status">Checking conversation availability…</p>
               <p id="workspace-voice-status" class="ask-status" role="status" hidden></p>
               <p id="workspace-ask-error" class="ask-error" role="alert"></p>
             </footer>

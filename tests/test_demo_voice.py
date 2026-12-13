@@ -99,7 +99,9 @@ class DemoVoiceTests(unittest.TestCase):
 
     def test_keyless_demo_and_voice_validation(self):
         with self.client(False) as client:
-            self.assertEqual(client.get("/api/demo/voice").json(), {"available": False})
+            self.assertEqual(client.get("/api/demo/voice").json(), {
+                "available": False, "detail": "Chat and voice are disabled for this demo.",
+            })
             route = "/api/demos/" + client.post("/api/demos").json()["id"]
             self.assertEqual(client.post(route + "/ask", json={"text": "How is Checkout?"}).status_code, 503)
             self.assertEqual(len(client.get(route).json()["tasks"]), 2)
@@ -118,12 +120,14 @@ class DemoVoiceTests(unittest.TestCase):
     def test_default_voice_config_requires_sarvam_instead_of_falling_back(self):
         with patch.dict("os.environ", {"OPENAI_API_KEY": "unused-fixture", "SABHA_DEMO_VOICE": "1"}, clear=True), \
                 TestClient(create_demo_app(self.store)) as client:
-            self.assertEqual(client.get("/api/demo/voice").json(), {"available": False})
+            detail = "Set SARVAM_API_KEY in the server environment, then restart Sabha AI."
+            self.assertEqual(client.get("/api/demo/voice").json(), {"available": False, "detail": detail})
             base = "/api/demos/" + client.post("/api/demos").json()["id"]
             settings = client.get(base + "/workspace").json()["settings"]
             for name in ("agent_provider", "transcription_provider", "speech_provider"):
                 self.assertEqual(settings[name], "sarvam")
-            self.assertEqual(client.post(base + "/ask", json={"text": "How is Checkout?"}).status_code, 503)
+            result = client.post(base + "/ask", json={"text": "How is Checkout?"})
+            self.assertEqual((result.status_code, result.json()), (503, {"detail": detail}))
 
     def test_reporting_lines_and_tickets_are_persisted_and_scoped_to_each_run(self):
         self.select = lambda context: [
