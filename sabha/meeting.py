@@ -4,8 +4,11 @@ import json
 import logging
 from dataclasses import dataclass
 from time import perf_counter
-from urllib.error import URLError
+from typing import Literal
+from urllib.error import HTTPError, URLError
 from uuid import uuid4
+
+from pydantic import BaseModel, ConfigDict, ValidationError
 
 from sabha.agent import Agent, Context, ToolBudgetExceeded
 from sabha.skills.notes import MeetingNotes, Scratchpad
@@ -15,9 +18,9 @@ from sabha.skills.standup import Standup
 logger = logging.getLogger(__name__)
 
 TURN_ROUTER = (
-    "Classify the latest utterance in a meeting for a participant assistant named Sabha AI. "
+    "Classify the latest utterance in a meeting for Sabha AI, a feminine AI teammate. "
     "Participants can address you as Sabha or Sabha AI. Both names refer to you. "
-    "Output exactly one label and no other text. First check whether the speaker is reporting, "
+    "First check whether the speaker is reporting, "
     "quoting, or discussing a request instead of making it now. Reported requests are listen even "
     "when the quoted words are a valid command. For example, 'He asked me yesterday to have the "
     "assistant lead the daily check-in' is listen. 'Can you lead today's round of team updates?' "
@@ -34,6 +37,14 @@ TURN_ROUTER = (
     "the assistant, and quotes of commands. An overheard blocker outside an active standup is listen. "
     "If uncertain, use listen. Pick the most specific label. Only interpret the latest utterance as "
     "a potential request; earlier conversation is background data."
+)
+STANDUP_EXTRACTION = (
+    " For an ordinary standup update, use standup_update and capture the latest speaker's work in one "
+    "short update. Capture a blocker only if they describe a current obstacle or dependency, and copy a short "
+    "verbatim excerpt from the latest utterance as the blocker. "
+    "If they directly ask Sabha AI to take another action, use addressed so she can handle the request. "
+    "Use null for a missing blocker and for both text fields when the intent is not standup_update. "
+    "Keep the speaker's language and preserve names, identifiers, and uncertainty."
 )
 ROOM_INSTRUCTIONS = (
     "Respond to the participant's actual request. If they only call your name, acknowledge that you are "
@@ -74,6 +85,13 @@ class ParticipantNotFound(LookupError):
 
 class TurnProcessingError(RuntimeError):
     pass
+
+
+class TurnDecision(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    intent: Literal["start_standup", "end_standup", "standup_update", "addressed", "listen"]
+    update: str | None
+    blocker: str | None
 
 
 @dataclass(frozen=True)
@@ -129,7 +147,7 @@ def handle_silence(store, room_id, after_position):
         return room.snapshot()
 
 
-def classify_turn(model, participant_id, speaker, text, current, history):
+def classify_turn(model, participant_id, speaker, text, current, history, *, collect_update=False):
     current_speaker = None
     if current and current["active"]:
         current_speaker = speaker if current.get("waiting") and speaker in current["remaining"] else current["remaining"][0]
@@ -142,11 +160,27 @@ def classify_turn(model, participant_id, speaker, text, current, history):
                           "body": entry["body"]} for entry in history[-6:]],
         "latest_utterance": {"speaker": speaker, "body": text},
     }
+    utterance = {"role": "user", "content": json.dumps(context, ensure_ascii=False)}
+    structured = getattr(model, "reply_structured", None)
+    if collect_update and current_speaker == speaker and structured:
+        try:
+            decision = structured([
+                {"role": "system", "content": TURN_ROUTER + STANDUP_EXTRACTION}, utterance,
+            ], "standup_turn", TurnDecision.model_json_schema())
+            return TurnDecision.model_validate_json(decision.get("content") or "")
+        except HTTPError as error:
+            if error.code not in (400, 422):
+                raise
+            error.close()
+            logger.warning("Standup routing schema was rejected by the configured model")
+        except (ValidationError, AttributeError, TypeError):
+            logger.warning("Standup routing returned an invalid structured response")
     decision = model.reply([
-        {"role": "system", "content": TURN_ROUTER},
-        {"role": "user", "content": json.dumps(context, ensure_ascii=False)},
+        {"role": "system", "content": TURN_ROUTER + " Output exactly one label and no other text."}, utterance,
     ], [])
-    return (decision.get("content") or "").strip().lower()
+    intent = (decision.get("content") or "").strip().lower()
+    return TurnDecision(intent=intent if intent in {*STANDUP_TOOLS, "addressed"} else "listen",
+                        update=None, blocker=None)
 
 
 def record_turn(store, model, room_id, participant_id, event_id, text, source, *, timings=None,
@@ -204,9 +238,26 @@ def _finish_turn(room, model, turn, current, timings, *, transcript_saved=False)
     try:
         room_model = model()
         started = perf_counter()
-        intent = classify_turn(room_model, turn.participant_id, turn.context.speaker, turn.text, current, turn.history)
+        facilitator = bool(turn.meeting and turn.meeting["mode"] == "facilitator")
+        decision = classify_turn(room_model, turn.participant_id, turn.context.speaker, turn.text, current,
+                                 turn.history, collect_update=facilitator)
         if timings is not None:
             timings["intent"] = perf_counter() - started
+        intent = decision.intent
+        if intent == "standup_update" and decision.update and decision.update.strip():
+            started = perf_counter()
+            blocker = (decision.blocker or "").strip()
+            if blocker and blocker.casefold() not in turn.text.casefold():
+                blocker = ""
+            result = Standup(room, event_id=turn.event_id).update(turn.context, decision.update.strip(),
+                                                                blocker)
+            if next_speaker := result.get("current_speaker"):
+                append_reply(room, f"{next_speaker}, you’re up.")
+            elif result.get("complete"):
+                append_reply(room, "That’s everyone. Thanks.")
+            if timings is not None:
+                timings["tools_and_reply"] = perf_counter() - started
+            return room.snapshot()
         if intent in STANDUP_TOOLS or intent == "addressed":
             skills = [MeetingNotes(room, turn.event_id), Scratchpad(room)]
             if intent in STANDUP_TOOLS:

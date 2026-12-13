@@ -55,7 +55,7 @@ def demo_tickets(demo_id, state, created_at, review_room_id):
                         "description": description, "quote": description, "created_at": created_at,
                         "task_id": blocker["id"] if blocker else None,
                         "verification_step": VERIFICATION_STEPS.get(key),
-                        "url": f"/admin?run={demo_id}&ticket={key}#overview"})
+                        "url": f"/admin?run={demo_id}&ticket={key}#tickets"})
     return tickets
 
 

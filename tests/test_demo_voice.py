@@ -115,6 +115,16 @@ class DemoVoiceTests(unittest.TestCase):
             self.assertEqual(answer.json()["sources"], [])
             self.assertEqual(self.speech_inputs, [])
 
+    def test_default_voice_config_requires_sarvam_instead_of_falling_back(self):
+        with patch.dict("os.environ", {"OPENAI_API_KEY": "unused-fixture", "SABHA_DEMO_VOICE": "1"}, clear=True), \
+                TestClient(create_demo_app(self.store)) as client:
+            self.assertEqual(client.get("/api/demo/voice").json(), {"available": False})
+            base = "/api/demos/" + client.post("/api/demos").json()["id"]
+            settings = client.get(base + "/workspace").json()["settings"]
+            for name in ("agent_provider", "transcription_provider", "speech_provider"):
+                self.assertEqual(settings[name], "sarvam")
+            self.assertEqual(client.post(base + "/ask", json={"text": "How is Checkout?"}).status_code, 503)
+
     def test_dashboard_and_live_room_share_the_demo_scope(self):
         with self.client(True) as client:
             self.assertIn('data-demo="true"', client.get("/").text)

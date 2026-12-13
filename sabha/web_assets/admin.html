@@ -8,6 +8,7 @@
   <link rel="preload" href="/assets/bricolage-grotesque.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/assets/brand.css">
   <link rel="stylesheet" href="/assets/admin.css">
+  <link rel="stylesheet" href="/assets/admin-dashboard.css">
   <script type="module" src="/assets/admin.js"></script>
 </head>
 <body>
@@ -121,20 +122,53 @@
             <div class="page-heading overview-heading">
               <h1 id="overview-title" tabindex="-1"></h1>
               <div class="toolbar-actions">
-                <button id="refresh-dashboard" type="button"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#refresh"></use></svg>Refresh</button>
-                <a class="button primary" href="#meetings"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#transcript"></use></svg>Open meeting library</a>
+                <button id="refresh-dashboard" class="dashboard-icon-button" type="button" aria-label="Refresh dashboard" title="Refresh dashboard"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#refresh"></use></svg></button>
+                <a class="button primary" href="#meetings"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#transcript"></use></svg>Meeting library</a>
               </div>
             </div>
 
-            <dl class="dashboard-totals" aria-label="Workspace activity">
-              <div><dt>Open blockers</dt><dd id="open-blocker-total"></dd></div>
-              <div><dt>Resolved blockers</dt><dd id="resolved-blocker-total"></dd></div>
-              <div><dt>Important notes</dt><dd id="important-note-total"></dd></div>
-            </dl>
+            <nav class="dashboard-nav" aria-label="Dashboard views">
+              <a href="#overview" data-dashboard-link="overview" aria-current="page">Overview</a>
+              <a href="#blockers" data-dashboard-link="blockers">Blockers</a>
+              <a href="#notes" data-dashboard-link="notes">Notes</a>
+              <a href="#tickets" data-dashboard-link="tickets">Tickets</a>
+            </nav>
 
-            <div class="overview-grid dashboard-grid">
-              <div class="dashboard-column">
-                <section aria-labelledby="open-blockers-title">
+            <div data-dashboard-view="overview">
+              <div class="overview-priority">
+                <section class="dashboard-card blocker-summary" aria-labelledby="blocker-summary-title">
+                  <h2 id="blocker-summary-title">Blocker status</h2>
+                  <div class="blocker-breakdown">
+                    <div id="blocker-ring" class="blocker-ring" aria-hidden="true"><div><strong id="blocker-total"></strong><span>Total</span></div></div>
+                    <dl class="blocker-legend">
+                      <div><dt><span class="status-dot" aria-hidden="true"></span>Open</dt><dd id="open-blocker-total"></dd></div>
+                      <div><dt><span class="status-dot resolved-dot" aria-hidden="true"></span>Resolved</dt><dd id="resolved-blocker-total"></dd></div>
+                    </dl>
+                  </div>
+                </section>
+                <section class="dashboard-card attention-card" aria-labelledby="attention-title">
+                  <div class="dashboard-card-heading"><h2 id="attention-title" tabindex="-1">Needs attention</h2><a class="dashboard-link" href="#blockers">All blockers <span aria-hidden="true">→</span></a></div>
+                  <ul id="attention-list" class="dashboard-list"></ul>
+                </section>
+              </div>
+              <div class="overview-detail">
+                <section class="dashboard-card" aria-labelledby="overview-dependencies-title">
+                  <div class="dashboard-card-heading"><h2 id="overview-dependencies-title">Dependencies</h2><a class="dashboard-link" href="#blockers">View links <span aria-hidden="true">→</span></a></div>
+                  <ul id="overview-graph" class="dashboard-list"></ul>
+                </section>
+                <section class="dashboard-card" aria-labelledby="overview-notes-title">
+                  <div class="dashboard-card-heading"><h2 id="overview-notes-title">Pinned notes</h2><a class="dashboard-link" href="#notes">All notes <span aria-hidden="true">→</span></a></div>
+                  <ul id="overview-note-list" class="dashboard-list"></ul>
+                </section>
+              </div>
+              <section class="dashboard-recent" aria-labelledby="recent-title">
+                <div class="dashboard-card-heading"><h2 id="recent-title">Recent meetings</h2><a class="dashboard-link" href="#meetings">All meetings <span aria-hidden="true">→</span></a></div>
+                <ul id="recent-meeting-list" aria-label="Recent meeting records"></ul>
+              </section>
+            </div>
+
+            <div class="dashboard-detail-grid" data-dashboard-view="blockers" hidden>
+                <section class="dashboard-card" aria-labelledby="open-blockers-title">
                   <h2 id="open-blockers-title" tabindex="-1">Open blockers</h2>
                   <ul id="open-blocker-list" class="dashboard-list"></ul>
                   <details id="older-blockers" class="dashboard-details" hidden>
@@ -146,7 +180,7 @@
                     <ul id="resolved-blocker-list" class="dashboard-list"></ul>
                   </details>
                 </section>
-                <section aria-labelledby="dependency-title">
+                <section class="dashboard-card" aria-labelledby="dependency-title">
                   <h2 id="dependency-title" tabindex="-1">Blocker dependencies</h2>
                   <ul id="blocker-graph" class="dashboard-list dependency-graph"></ul>
                   <details id="link-blockers" class="dashboard-details" hidden>
@@ -160,37 +194,32 @@
                     </form>
                   </details>
                 </section>
-              </div>
+            </div>
 
-              <div class="dashboard-column overview-settings">
-                <section aria-labelledby="important-notes-title">
-                  <h2 id="important-notes-title" tabindex="-1">Important notes</h2>
+            <div class="dashboard-detail-grid" data-dashboard-view="notes" hidden>
+                <section class="dashboard-card" aria-labelledby="important-notes-title">
+                  <h2 id="important-notes-title" tabindex="-1">Pinned notes</h2>
                   <ul id="important-note-list" class="dashboard-list"></ul>
-                  <details id="recent-notes" class="dashboard-details" open hidden>
-                    <summary>Recent notes</summary>
-                    <ul id="recent-note-list" class="dashboard-list"></ul>
-                  </details>
                 </section>
-                <section aria-labelledby="tickets-title">
-                  <div class="panel-heading">
-                    <h2 id="tickets-title">Recent tickets</h2>
+                <section class="dashboard-card" aria-labelledby="recent-notes-title">
+                  <h2 id="recent-notes-title">Recent notes</h2>
+                  <ul id="recent-note-list" class="dashboard-list"></ul>
+                </section>
+            </div>
+
+            <div data-dashboard-view="tickets" hidden>
+                <section class="dashboard-card" aria-labelledby="tickets-title">
+                  <div class="dashboard-card-heading">
+                    <h2 id="tickets-title" tabindex="-1">Recent tickets</h2>
                     <label id="ticket-connector-field" hidden><span class="sr-only">Jira connector</span><select id="ticket-connector"></select></label>
                   </div>
                   <p id="ticket-status" class="panel-note" role="status"></p>
                   <ul id="recent-ticket-list" class="dashboard-list"></ul>
                   <a id="ticket-integrations" href="#integrations" hidden>Manage integrations</a>
                 </section>
-                <section aria-labelledby="recent-title">
-                  <div class="panel-heading">
-                    <h2 id="recent-title">Recent meetings</h2>
-                    <a href="#calendar" class="inline-action"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#calendar"></use></svg>Teams calendar</a>
-                  </div>
-                  <ul id="recent-meeting-list" aria-label="Recent meeting records"></ul>
-                </section>
-              </div>
             </div>
 
-            <details class="dashboard-details dashboard-settings">
+            <details class="dashboard-details dashboard-settings" data-dashboard-view="overview">
               <summary>Workspace settings</summary>
               <section aria-labelledby="profile-title">
                 <div class="panel-heading"><h2 id="profile-title">Meeting defaults</h2><a href="#defaults">Edit defaults</a></div>

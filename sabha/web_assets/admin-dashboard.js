@@ -16,6 +16,9 @@ function button(text, handler, className) {
 }
 
 export function workspaceDashboard({ request, workspacePath, run, notify, openRecord, demo = false }) {
+  const views = [...document.querySelectorAll("[data-dashboard-view]")];
+  const links = [...document.querySelectorAll("[data-dashboard-link]")];
+  const headings = new Map([["blockers", "open-blockers-title"], ["notes", "important-notes-title"], ["tickets", "tickets-title"]]);
   const dependencyForm = byId("dependency-form");
   const blocker = dependencyForm.elements.blocker;
   const prerequisite = dependencyForm.elements.prerequisite;
@@ -29,12 +32,7 @@ export function workspaceDashboard({ request, workspacePath, run, notify, openRe
     return open;
   }
 
-  function itemRow(item, label, marked, heading) {
-    const row = node("li", null, "dashboard-entry");
-    const copy = node("div", null, "dashboard-entry-copy");
-    copy.append(node("p", item.body, "item-body"),
-      node("p", `${item.meeting} · ${item.speaker} · ${dateFormat.format(new Date(item.created_at))}`, "panel-note"));
-    const actions = node("div", null, "dashboard-entry-actions");
+  function marker(item, label, marked, heading) {
     const mark = button(label, () => void run(async () => {
       await request(`${workspacePath()}/dashboard/items/${item.id}`, "PUT", { marked });
       await refreshDependencies();
@@ -43,7 +41,16 @@ export function workspaceDashboard({ request, workspacePath, run, notify, openRe
       notify(messages[label]);
     }));
     mark.setAttribute("aria-label", `${label}: ${item.body.slice(0, 120)}`);
-    actions.append(source(item, item.event_id ? "View source" : "View meeting"), mark);
+    return mark;
+  }
+
+  function itemRow(item, label, marked, heading) {
+    const row = node("li", null, "dashboard-entry");
+    const copy = node("div", null, "dashboard-entry-copy");
+    copy.append(node("p", item.body, "item-body"),
+      node("p", `${item.meeting} · ${item.speaker} · ${dateFormat.format(new Date(item.created_at))}`, "panel-note"));
+    const actions = node("div", null, "dashboard-entry-actions");
+    actions.append(source(item, item.event_id ? "View source" : "View meeting"), marker(item, label, marked, heading));
     row.append(copy, actions);
     return row;
   }
@@ -56,6 +63,47 @@ export function workspaceDashboard({ request, workspacePath, run, notify, openRe
 
   function options(select, items, label) {
     select.replaceChildren(new Option(label, ""), ...items.map(item => new Option(item.body, item.id)));
+  }
+
+  function renderOverview({ blockers, resolved_count: resolved, important_notes: notes, dependencies }) {
+    const open = blockers.length;
+    const total = open + resolved;
+    byId("open-blocker-total").textContent = open;
+    byId("resolved-blocker-total").textContent = resolved;
+    byId("blocker-total").textContent = total;
+    const ring = byId("blocker-ring");
+    ring.style.setProperty("--open-share", `${total ? open / total * 100 : 0}%`);
+    ring.dataset.empty = String(total === 0);
+
+    const items = new Map(blockers.map(item => [item.id, item]));
+    const groups = Map.groupBy(dependencies, edge => edge.blocker_id);
+    const downstream = Map.groupBy(dependencies, edge => edge.waits_for_id);
+    const priority = blockers.filter(item => !groups.has(item.id))
+      .sort((left, right) => (downstream.get(right.id)?.length ?? 0) - (downstream.get(left.id)?.length ?? 0));
+    fill("attention-list", priority.slice(0, 3), item => {
+      const row = node("li", null, "attention-row");
+      const copy = node("div", null, "attention-copy");
+      const affected = downstream.get(item.id) ?? [];
+      const note = affected.length > 1 ? `Blocks ${affected.length} items`
+        : affected.length ? `Blocks ${items.get(affected[0].blocker_id).body}` : `${item.speaker} · ${item.meeting}`;
+      copy.append(source(item, item.body), node("p", note));
+      row.append(copy, marker(item, "Resolve", true, "attention-title"));
+      return row;
+    }, "No open blockers need attention.");
+    fill("overview-graph", [...groups].slice(0, 3), ([itemId, edges]) => {
+      const row = node("li", null, "overview-edge");
+      const needed = items.get(edges[0].waits_for_id);
+      const destination = node("div", null, "edge-destination");
+      destination.append(source(needed, needed.body));
+      if (edges.length > 1) destination.append(node("small", `+${edges.length - 1} more`));
+      row.append(source(items.get(itemId), items.get(itemId).body), node("span", "waits on", "edge-relation"), destination);
+      return row;
+    }, "No active dependency links.");
+    fill("overview-note-list", notes.slice(0, 2), item => {
+      const row = node("li", null, "overview-note");
+      row.append(source(item, item.body), node("p", `${item.speaker} · ${item.meeting}`));
+      return row;
+    }, "Pin a meeting note to keep it here.");
   }
 
   function renderGraph(edges) {
@@ -96,9 +144,7 @@ export function workspaceDashboard({ request, workspacePath, run, notify, openRe
   async function load() {
     const data = await request(`${workspacePath()}/dashboard`);
     openBlockers = data.blockers;
-    byId("open-blocker-total").textContent = data.blockers.length;
-    byId("resolved-blocker-total").textContent = data.resolved_count;
-    byId("important-note-total").textContent = data.important_notes.length;
+    renderOverview(data);
     const openRow = item => itemRow(item, "Resolve", true, "open-blockers-title");
     fill("open-blocker-list", data.blockers.slice(0, 6), openRow, "No open blockers in this workspace.");
     fill("older-blocker-list", data.blockers.slice(6), openRow);
@@ -107,8 +153,8 @@ export function workspaceDashboard({ request, workspacePath, run, notify, openRe
     byId("resolved-blockers").hidden = data.resolved.length === 0;
     fill("important-note-list", data.important_notes, item => itemRow(item, "Unpin", false, "important-notes-title"),
       "Pin a recent meeting note to keep it here.");
-    fill("recent-note-list", data.recent_notes, item => itemRow(item, "Pin", true, "important-notes-title"));
-    byId("recent-notes").hidden = data.recent_notes.length === 0;
+    fill("recent-note-list", data.recent_notes, item => itemRow(item, "Pin", true, "important-notes-title"),
+      "No unpinned meeting notes yet.");
     renderGraph(data.dependencies);
   }
 
@@ -129,12 +175,16 @@ export function workspaceDashboard({ request, workspacePath, run, notify, openRe
       status.textContent = demo ? "Fictional release tickets" : tickets.length ? `${connector} · Last 14 days` : "No Jira tickets created in the last 14 days.";
       fill("recent-ticket-list", tickets, ticket => {
         const row = node("li", null, "dashboard-ticket");
+        const state = node("span", ticket.status, "ticket-state");
+        state.dataset.ticketStatus = ticket.status.toLowerCase();
         if (demo) {
           const detail = node("details", null, "demo-ticket");
           const title = node("summary", `${ticket.key} · ${ticket.title}`);
           detail.open = new URLSearchParams(location.search).get("ticket") === ticket.key;
           detail.append(title, node("p", ticket.description));
-          row.append(detail, node("p", `${ticket.status} · ${ticket.owner}`, "panel-note"));
+          const metadata = node("div", null, "ticket-metadata");
+          metadata.append(state, node("span", ticket.owner, "panel-note"));
+          row.append(detail, metadata);
           if (detail.open && focusTicket) requestAnimationFrame(() => title.focus());
           return row;
         }
@@ -142,7 +192,9 @@ export function workspaceDashboard({ request, workspacePath, run, notify, openRe
         link.href = ticket.url;
         link.target = "_blank";
         link.rel = "noopener noreferrer";
-        row.append(link, node("p", `${ticket.status} · ${dateFormat.format(new Date(ticket.created_at))}`, "panel-note"));
+        const metadata = node("div", null, "ticket-metadata");
+        metadata.append(state, node("span", dateFormat.format(new Date(ticket.created_at)), "panel-note"));
+        row.append(link, metadata);
         return row;
       });
     } catch (error) {
@@ -173,6 +225,16 @@ export function workspaceDashboard({ request, workspacePath, run, notify, openRe
   return {
     load,
     loadTickets,
+    showView(hash) {
+      const requested = hash.slice(1);
+      const active = headings.has(requested) ? requested : "overview";
+      for (const view of views) view.hidden = view.dataset.dashboardView !== active;
+      for (const link of links) {
+        if (link.dataset.dashboardLink === active) link.setAttribute("aria-current", "page");
+        else link.removeAttribute("aria-current");
+      }
+      return byId(headings.get(active) ?? "overview-title");
+    },
     setTicketConnectors(connectors) {
       const previous = ticketConnector.value;
       const jira = connectors.filter(item => item.kind === "jira" && item.enabled && item.operator_approved);

@@ -12,6 +12,8 @@ Sabha AI follows a blocker after the meeting. When its tracked dependencies clea
 
 The public-facing demo uses the workspace dashboard, fictional tickets and meeting history, the real meeting room, and the background dependency publisher. Each run has its own fictional workspace. **Ask Sabha AI** accepts typed or spoken questions when providers are configured. [Launch instructions](../README.md#try-sabha-ai)
 
+On **Overview**, the blocker chart counts open and resolved items. **Needs attention** surfaces open prerequisites you can act on, and **Dependencies** shows which work is waiting on them. Use **Blockers**, **Notes**, and **Tickets** for the full records.
+
 On December 11, Chromium verified both approval choices in isolated runs with the meeting tab closed. Each produced one message for the expected task. Approval replay produced zero duplicates and an approval ID from one run was rejected by the other. The evidence opened and focused the original transcript excerpt. The mobile view had no horizontal overflow and named interactive controls at 375 CSS px. The Postgres probe also verified that two prerequisites must both resolve and that concurrent publication still produces one notification.
 
 On December 13, Chromium replayed the same spoken question before and after staging access was cleared. The live OpenAI transcription, answer, and speech path returned two different sourced answers and played both. From the last voiced fixture frame to the browser playback event, the two samples took 6.51 s and 5.12 s. The rehearsal injected audio frames at the browser capture boundary. The physical mic and Sarvam timing remain separate verification tasks.

@@ -9,7 +9,7 @@ from email.parser import BytesParser
 from email.policy import default
 from io import BufferedReader, BytesIO
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from urllib.error import HTTPError
 from uuid import uuid4
 
@@ -129,6 +129,29 @@ class RoomTests(unittest.TestCase):
                                                  "body": "Waiting on sample credentials"}])
             self.assertEqual(self.say(client, room, "I’m waiting on sample credentials.", event_id=event_id), result)
 
+    def test_structured_facilitator_extracts_update_and_preserves_direct_requests(self):
+        model = ScriptedModel(tool_call("save_meeting_note", kind="note", body="Run smoke tests Friday"), "Saved.")
+        model.reply_structured = Mock(side_effect=[
+            {"content": json.dumps({"intent": "addressed", "update": None, "blocker": None})},
+            {"content": json.dumps({"intent": "standup_update", "update": "Checked the deploy",
+                                    "blocker": "waiting on staging credentials"})},
+        ])
+        with self.client(model) as client:
+            room = client.post("/api/rooms").json()
+            client.post(f"/api/rooms/{room['id']}/start", json={"mode": "facilitator",
+                        "present_ids": [person["id"] for person in room["participants"]]}).raise_for_status()
+            state = self.say(client, room, "Sabha, note that we need to run smoke tests Friday.")
+            self.assertEqual(state["standup"]["remaining"], ["Priya", "Lee"])
+            self.assertEqual(state["messages"][-1]["body"], "Saved.")
+            event_id = str(uuid4())
+            state = self.say(client, room, "I checked the deploy and I'm waiting on staging credentials.",
+                             event_id=event_id)
+            self.assertEqual(state["standup"]["remaining"], ["Lee"])
+            self.assertEqual(state["messages"][-1]["body"], "Lee, you’re up.")
+            self.assertIn({"event_id": event_id, "kind": "blocker", "body": "waiting on staging credentials"},
+                          state["notes"])
+            self.assertEqual(model.reply_structured.call_count, 2)
+
     def test_long_wav_is_transcribed_in_parts_but_recorded_as_one_turn(self):
         data = BytesIO()
         with wave.open(data, "wb") as wav:
@@ -226,20 +249,17 @@ class RoomTests(unittest.TestCase):
             self.assertEqual(request.full_url, "https://api.sarvam.ai/text-to-speech/stream")
             fields = json.loads(request.data)
             self.assertEqual(fields["model"], "bulbul:v4-flash")
+            self.assertEqual(fields["speaker"], "zarina_en_conversation")
             self.assertEqual(fields["pace"], 1.0)
             self.assertEqual(fields["temperature"], 0.6)
             return BufferedReader(BytesIO(b"fictional MP3"))
 
-        chat_replies = [
-            {"content": "standup_update"},
-            tool_call("standup_update", update="Reviewed the test project."),
-            {"content": "Lee, you’re up."},
-        ]
+        chat_reply = {"content": json.dumps({"intent": "standup_update", "update": "Reviewed the test project.",
+                                             "blocker": "an unsupported obstacle"})}
         with patch.dict("os.environ", {"SARVAM_API_KEY": "fixture-key"}, clear=True), patch(
             "sabha.providers.speech.urlopen", side_effect=speech_request,
-        ), patch("sabha.providers.chat.request_json", side_effect=[
-            {"choices": [{"message": reply}]} for reply in chat_replies
-        ]) as chat, TestClient(create_app(self.store)) as client:
+        ), patch("sabha.providers.chat.request_json", return_value={"choices": [{"message": chat_reply}]}) as chat, \
+                TestClient(create_app(self.store)) as client:
             room = client.post("/api/rooms").json()
             url = f"/api/rooms/{room['id']}"
             people = [person["id"] for person in room["participants"]]
@@ -249,14 +269,17 @@ class RoomTests(unittest.TestCase):
                                  content=recording.getvalue()).raise_for_status().json()
             self.assertEqual(seconds, [30, 30, 5])
             self.assertEqual(result["messages"][-2]["body"], "Part 1.\nPart 2.\nPart 3.")
+            self.assertEqual(result["standup"]["updates"][0]["blocker"], "")
+            self.assertEqual(result["notes"], [])
             handoff = result["messages"][-1]
             self.assertEqual(handoff["body"], "Lee, you’re up.")
             self.assertEqual(client.get(url + f"/messages/{handoff['id']}/speech").content, b"fictional MP3")
-            for call in chat.call_args_list:
-                endpoint, headers, request = call.args
-                self.assertEqual(endpoint, "https://api.sarvam.ai/v1/chat/completions")
-                self.assertEqual(headers, {"api-subscription-key": "fixture-key"})
-                self.assertEqual(request["model"], "sarvam-105b-conversations")
+            self.assertEqual(chat.call_count, 1)
+            endpoint, headers, request = chat.call_args.args
+            self.assertEqual(endpoint, "https://api.sarvam.ai/v1/chat/completions")
+            self.assertEqual(headers, {"api-subscription-key": "fixture-key"})
+            self.assertEqual(request["model"], "sarvam-105b-conversations")
+            self.assertEqual(request["response_format"]["json_schema"]["name"], "standup_turn")
 
     def test_openai_transcription_override_is_independent(self):
         from sabha.web import configured_model, configured_transcriber

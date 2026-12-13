@@ -21,10 +21,13 @@ const connectorMarks = new Map([["jira", "J"], ["mcp", "M"], ["brave", "B"]]);
 let workspaces = [];
 let current = null;
 let busy = false;
+let noticeTimer;
 
 function notify(message, error = false) {
+  clearTimeout(noticeTimer);
   status.textContent = message;
   status.dataset.error = String(error);
+  if (message && !error) noticeTimer = setTimeout(() => { status.textContent = ""; }, 4500);
 }
 
 async function request(path, method = "GET", body) {
@@ -174,6 +177,7 @@ function setMenu(open) {
 function showPanel({ focus = false } = {}) {
   const selected = navigation.find(item => item.hash === location.hash) ?? navigation[0];
   if (selected.dataset.panel !== "ask") questions?.stop();
+  const dashboardHeading = selected.dataset.panel === "overview" ? dashboard.showView(location.hash) : null;
   for (const item of navigation) {
     byId(item.dataset.panel).hidden = item !== selected;
     if (item === selected) item.setAttribute("aria-current", "page");
@@ -183,7 +187,7 @@ function showPanel({ focus = false } = {}) {
   if (focus && !byId("console").hidden) {
     setMenu(false);
     window.scrollTo(0, 0);
-    byId(selected.dataset.panel).querySelector("h1").focus({ preventScroll: true });
+    (dashboardHeading ?? byId(selected.dataset.panel).querySelector("h1")).focus({ preventScroll: true });
   }
 }
 
@@ -212,6 +216,9 @@ async function loadWorkspace() {
 
 async function loadSession() {
   if (demo) {
+    if (new URLSearchParams(location.search).has("ticket") && ["", "#overview"].includes(location.hash)) {
+      history.replaceState(null, "", "#tickets");
+    }
     if (!demoId) {
       const response = await fetch("/api/demos", { method: "POST" });
       if (!response.ok) throw new Error("Couldn’t start this demo workspace. Reload to try again.");

@@ -22,13 +22,13 @@ The browser sends each completed turn to the agent with recent conversation and 
 
 SQLite is the default and needs no database setup. The room stores speaker-attributed transcript entries and standup state in `.sabha/rooms.sqlite3`. Set `SABHA_DATA_DIR` to change the directory. For Postgres, install `psycopg[binary]` and set `SABHA_ROOMS_DSN`. The app creates room tables in the `sabha_rooms` schema on startup. For a clean demo you can pick either database at the start. There is no data transfer between them yet.
 
-Set `SARVAM_API_KEY` in the shell that starts Uvicorn. The room defaults to Sarvam for the agent loop, transcription, and spoken replies.
+Set `SARVAM_API_KEY` in the shell that starts Uvicorn. The room defaults to Sarvam for the agent loop, transcription, and spoken replies. An OpenAI key alone leaves the default voice setup unavailable.
 
 | Stage | Sarvam default | Independent override |
 | --- | --- | --- |
 | Agent loop | `sarvam-105b-conversations`, configurable with `SARVAM_MODEL` | `SABHA_AGENT_PROVIDER=openai`, `OPENAI_API_KEY`, and optional `OPENAI_MODEL` |
 | Transcription | `saaras:v4` with language detection and original-language output. Override with `SARVAM_STT_MODEL` and `SARVAM_STT_LANGUAGE`. | `SABHA_STT_PROVIDER=openai` and `OPENAI_API_KEY` |
-| Spoken replies | Bulbul v4 Flash, `zarina_en_conversation`. Choose the persona, language, pace, and temperature with `SARVAM_SPEAKER`, `SARVAM_LANGUAGE`, `SARVAM_TTS_PACE`, and `SARVAM_TTS_TEMPERATURE`. | `SABHA_TTS_PROVIDER=openai` or `elevenlabs`. ElevenLabs requires `ELEVENLABS_API_KEY` and `ELEVENLABS_VOICE_ID` and accepts `ELEVENLABS_MODEL`. |
+| Spoken replies | Bulbul v4 Flash with Zarina's feminine, conversational Indian English voice, `zarina_en_conversation`. Choose the persona, language, pace, and temperature with `SARVAM_SPEAKER`, `SARVAM_LANGUAGE`, `SARVAM_TTS_PACE`, and `SARVAM_TTS_TEMPERATURE`. | `SABHA_TTS_PROVIDER=openai` or `elevenlabs`. ElevenLabs requires `ELEVENLABS_API_KEY` and `ELEVENLABS_VOICE_ID` and accepts `ELEVENLABS_MODEL`. |
 
 Click **Spoken replies on** to switch to chat only or **Play last reply** to hear one reply. The room starts playback as MP3 chunks arrive in supported browsers and uses full-clip playback elsewhere. The mic stays active during replies so you can start speaking to cut in. **Stop reply** also stops output. The stage shows any provider or playback errors.
 

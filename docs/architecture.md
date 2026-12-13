@@ -11,7 +11,7 @@ flowchart TB
     subgraph Client["Browser tab"]
         UI["room.js · roster, transcript, controls"]
         Portal["admin.js and admin-meetings.js · workspace overview, recent records, and settings"]
-        DashboardUI["admin-dashboard.js · blockers, notes, dependencies, tickets"]
+        DashboardUI["admin-dashboard.js · live overview, blockers, notes, and ticket views"]
         DemoVoiceUI["demo-voice.js · opt-in mic and read-only questions"]
         Brand["brand.css and icons.svg · shared colors, typography, waveform, and icons"]
         Appearance["Theme and sidebar preferences · localStorage"]
@@ -184,22 +184,24 @@ sequenceDiagram
             M->>A: Extract important notes with the note tool
             A->>D: Save clear decisions, blockers, or actions
         else Facilitator or reactive room
-            M->>L: Classify latest utterance using recent context
-            L-->>M: Intent label
-          opt Addressed request or standup action
-            M->>A: Pass utterance, history, state, and allowed tools
-            loop Until final text or tool budget exhausted
-                A->>L: Send messages and available tools
-                alt Tool calls
-                    L-->>A: Tool names and arguments
-                    A->>D: Read or change state through selected skills
-                else Final answer
-                    L-->>A: Text with no tool calls
+            M->>L: Route the turn and extract the expected speaker's update when eligible
+            L-->>M: Intent and optional update with blocker excerpt
+            alt Routine facilitator update with a structured result
+                M->>D: Save update and deterministic handoff through Standup
+            else Addressed request or other supported standup action
+                M->>A: Pass utterance, history, state, and allowed tools
+                loop Until final text or tool budget exhausted
+                    A->>L: Send messages and available tools
+                    alt Tool calls
+                        L-->>A: Tool names and arguments
+                        A->>D: Read or change state through selected skills
+                    else Final answer
+                        L-->>A: Text with no tool calls
+                    end
                 end
+                A-->>M: Final reply
+                M->>D: Stage assistant message when there is a reply
             end
-            A-->>M: Final reply
-            M->>D: Stage assistant message when there is a reply
-          end
         end
         M->>D: Commit the turn and its skill effects
     end
@@ -231,9 +233,9 @@ sequenceDiagram
 | Browser turn detection | Smart Turn v3.2 on the room server, with a local silence fallback | `SABHA_SMART_TURN_MODEL` selects a local ONNX file. Otherwise the server caches the pinned model checkpoint from Hugging Face. |
 | Speech-to-text | Sarvam `saaras:v4` with language detection | `SARVAM_STT_MODEL` and `SARVAM_STT_LANGUAGE` override the defaults. Use `SABHA_STT_PROVIDER=openai` in the browser or `--stt openai` in the CLI for `gpt-4o-mini-transcribe`. |
 | Intent and agent loop | Sarvam `sarvam-105b-conversations` | `SABHA_AGENT_PROVIDER=openai` selects OpenAI in the browser. `OPENAI_MODEL` and `SARVAM_MODEL` select the model. The CLI uses `--agent-provider` and `--agent-model`. |
-| Text-to-speech | Sarvam `bulbul:v4-flash`, `zarina_en_conversation`, Indian English, pace `1.0`, temperature `0.6` | `SARVAM_API_KEY`, optional `SARVAM_SPEAKER`, `SARVAM_LANGUAGE`, `SARVAM_TTS_PACE` (0.5–2), and `SARVAM_TTS_TEMPERATURE` (0.01–1). The CLI and browser use the same env configuration. Use `SABHA_TTS_PROVIDER=openai` for OpenAI `gpt-4o-mini-tts` or `elevenlabs` for ElevenLabs. ElevenLabs takes `ELEVENLABS_API_KEY`, `ELEVENLABS_VOICE_ID`, and an optional `ELEVENLABS_MODEL` (Flash v2.5 by default). |
+| Text-to-speech | Sarvam `bulbul:v4-flash`, Zarina's feminine `zarina_en_conversation` persona, Indian English, pace `1.0`, temperature `0.6` | `SARVAM_API_KEY`, optional `SARVAM_SPEAKER`, `SARVAM_LANGUAGE`, `SARVAM_TTS_PACE` (0.5–2), and `SARVAM_TTS_TEMPERATURE` (0.01–1). The CLI and browser use the same env configuration. Use `SABHA_TTS_PROVIDER=openai` for OpenAI `gpt-4o-mini-tts` or `elevenlabs` for ElevenLabs. ElevenLabs takes `ELEVENLABS_API_KEY`, `ELEVENLABS_VOICE_ID`, and an optional `ELEVENLABS_MODEL` (Flash v2.5 by default). |
 
-**Where latency comes from.** The browser waits for a short pause and a Smart Turn decision, then uploads and transcribes. Intent classification takes one chat-model request. An actionable turn takes at least one further request, and each tool batch adds a model round trip. Synthesis starts after the text reply is saved. The streaming player can begin before the full clip arrives. Ordinary discussion needs the intent decision only for its immediate reply path. Ambient blocker extraction runs separately when enabled.
+**Where latency comes from.** The browser waits for a short pause and a Smart Turn decision, then uploads and transcribes. The expected facilitator speaker's routine update can be routed and extracted in one structured chat request. The application checks any blocker excerpt against the utterance, applies the existing Standup skill, and writes the handoff immediately. Addressed requests still run through the tool loop, where each tool batch adds a model round trip. Models without the structured path use the label router and tool loop. Synthesis starts after the text reply is saved, and streaming audio can play before the full clip arrives. Ambient blocker extraction runs separately when enabled.
 
 Voice rehearsal measures successful transcription, intent classification, tools and reply, and total meeting processing through the audio response's `Server-Timing` header. The speech response reports time until upstream TTS headers. With the `voiceTiming=1` query parameter, the browser logs the last voiced frame to playback start, intermediate intervals, and turn outcome. The start event is a browser measurement. Physical output and echo still need testing on speakers and headphones. The trace contains event IDs and timing metadata and stays in the browser console.
 
