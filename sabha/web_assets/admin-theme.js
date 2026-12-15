@@ -23,22 +23,33 @@
   preference.addEventListener("change", apply);
   document.addEventListener("DOMContentLoaded", () => {
     const toggle = document.getElementById("rail-toggle");
-    function updateSidebar() {
+    const dock = document.getElementById("workspace-sidebar");
+    const desktop = window.matchMedia("(width > 900px)");
+    function setSidebar(next) {
+      expanded = next;
       const action = expanded ? "Collapse sidebar" : "Expand sidebar";
       document.documentElement.dataset.sidebar = expanded ? "expanded" : "collapsed";
       toggle.setAttribute("aria-expanded", String(expanded));
       toggle.setAttribute("aria-label", action);
       toggle.querySelector(".rail-tip").textContent = action;
-    }
-    updateSidebar();
-    toggle.addEventListener("click", () => {
-      expanded = !expanded;
-      updateSidebar();
       try {
         localStorage.setItem(sidebarKey, document.documentElement.dataset.sidebar);
       } catch {
         // The sidebar still works when storage is unavailable.
       }
+    }
+    setSidebar(expanded);
+    toggle.addEventListener("click", () => setSidebar(!expanded));
+    document.addEventListener("pointerdown", event => {
+      if (expanded && desktop.matches && !dock.contains(event.target)) setSidebar(false);
+    });
+    dock.addEventListener("click", event => {
+      if (expanded && desktop.matches && event.target.closest(".navigation a")) setSidebar(false);
+    });
+    dock.addEventListener("keydown", event => {
+      if (event.key !== "Escape" || !expanded || !desktop.matches) return;
+      setSidebar(false);
+      toggle.focus();
     });
     for (const control of document.querySelectorAll('input[name="appearance"]')) {
       control.checked = control.value === selected;

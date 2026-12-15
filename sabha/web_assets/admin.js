@@ -53,7 +53,7 @@ function signedOut() {
   byId("console").hidden = true;
   byId("workspace-nav").hidden = true;
   byId("sign-out").hidden = true;
-  byId("toolbar-workspace").textContent = "Sabha AI";
+  byId("toolbar-workspace").textContent = "";
   byId("toolbar-panel").hidden = true;
   byId("sign-in").hidden = false;
 }
@@ -159,7 +159,7 @@ function renderOverview() {
   byId("workspace-initial").textContent = Array.from(name.trim())[0]?.toLocaleUpperCase() ?? "S";
   byId("workspace-role").textContent = role;
   byId("toolbar-workspace").textContent = name;
-  byId("overview-title").textContent = name;
+  byId("overview-workspace").textContent = name;
   byId("ask-workspace-name").textContent = name;
   const enabled = current.connectors.filter(connector => connector.enabled).length;
   const drafts = current.connectors.filter(connector => !connector.operator_approved).length;
@@ -318,6 +318,10 @@ menuToggle.addEventListener("click", () => {
   const open = menuToggle.getAttribute("aria-expanded") !== "true";
   setMenu(open);
   if (open) byId("workspace-sidebar").querySelector(".brand").focus();
+});
+document.addEventListener("pointerdown", event => {
+  if (menuToggle.getAttribute("aria-expanded") === "true"
+      && !menuToggle.contains(event.target) && !byId("workspace-sidebar").contains(event.target)) setMenu(false);
 });
 const railControls = document.querySelectorAll(".rail-toggle, .workspace-switch, .navigation a");
 for (const control of railControls) {

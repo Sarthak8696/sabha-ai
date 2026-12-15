@@ -32,31 +32,6 @@
     </div>
   </header>
 
-  <nav class="call-bar" aria-label="Meeting controls">
-    <div class="speaker-controls">
-      <label for="speaker">Speaking as</label>
-      <div class="select-wrap"><select id="speaker" disabled></select></div>
-    </div>
-    <div class="call-controls">
-      <button type="button" id="mic" aria-pressed="false" disabled>
-        <svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#mic"></use></svg><span id="mic-label">Join with mic</span>
-      </button>
-      <button type="button" id="spoken" aria-pressed="true">
-        <svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#audio"></use></svg><span id="spoken-label">Spoken replies on</span>
-      </button>
-      <button type="button" id="play-reply" disabled>
-        <svg class="ui-icon" aria-hidden="true" focusable="false"><use id="play-symbol" href="/assets/icons.svg#play"></use></svg><span id="play-label">Play last reply</span>
-      </button>
-      <button type="button" id="panel-toggle" aria-controls="meeting-panel" aria-expanded="true">
-        <svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#panel"></use></svg> Meeting panel
-      </button>
-    </div>
-    <div class="call-end">
-      <span id="mic-state" class="mic-state" role="status">Mic off</span>
-      <button type="button" id="leave-room" class="danger" disabled><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#phone-down"></use></svg>Leave</button>
-    </div>
-  </nav>
-
   <main class="workspace" id="workspace" tabindex="-1">
     <section class="stage" aria-labelledby="stage-title">
       <div class="stage-head">
@@ -130,6 +105,32 @@
       </section>
     </aside>
   </main>
+
+  <nav class="call-bar" aria-label="Meeting controls">
+    <div class="speaker-controls">
+      <label for="speaker">Speaking as</label>
+      <div class="select-wrap"><select id="speaker" disabled></select></div>
+    </div>
+    <div class="call-controls">
+      <button type="button" id="mic" aria-pressed="false" disabled>
+        <svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#mic"></use></svg><span id="mic-label">Join with mic</span>
+      </button>
+      <button type="button" id="spoken" aria-pressed="true">
+        <svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#audio"></use></svg><span id="spoken-label">Spoken replies on</span>
+      </button>
+      <button type="button" id="play-reply" disabled>
+        <svg class="ui-icon" aria-hidden="true" focusable="false"><use id="play-symbol" href="/assets/icons.svg#play"></use></svg><span id="play-label">Play last reply</span>
+      </button>
+      <button type="button" id="panel-toggle" aria-controls="meeting-panel" aria-expanded="true">
+        <svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#panel"></use></svg><span>Meeting panel</span>
+      </button>
+    </div>
+    <div class="call-end">
+      <span id="mic-state" class="mic-state" role="status">Mic off</span>
+      <button type="button" id="leave-room" class="danger" disabled><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#phone-down"></use></svg>Leave</button>
+    </div>
+  </nav>
+
 
 
 </body>

@@ -92,12 +92,13 @@
         <div class="location">
           <button type="button" id="menu-toggle" class="quiet menu-toggle" aria-controls="workspace-sidebar" aria-expanded="false" aria-label="Menu" title="Menu"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#menu"></use></svg></button>
           <span class="brand mobile-brand" aria-hidden="true"><span class="brand-mark"><span class="waveform"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span></span></span>
+          <span class="toolbar-product">Sabha AI</span>
           <span id="toolbar-workspace" class="toolbar-workspace">Administration</span>
           <span id="toolbar-panel" class="toolbar-section" hidden></span>
         </div>
         <div class="toolbar-actions">
           <a class="button quiet demo-room-link" href="/" aria-label="Open demo room" title="Open demo room"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#video"></use></svg><span>Open demo room</span></a>
-          <a class="button quiet demo-only" href="#ask"><svg class="ui-icon" aria-hidden="true"><use href="/assets/icons.svg#chat"></use></svg>Ask Sabha AI</a>
+          <a class="button primary demo-only" href="#ask" aria-label="Ask Sabha AI" title="Ask Sabha AI"><svg class="ui-icon" aria-hidden="true"><use href="/assets/icons.svg#audio"></use></svg><span>Ask Sabha AI</span></a>
           <button id="sign-out" class="quiet" type="button" hidden><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#sign-out"></use></svg><span>Sign out</span></button>
         </div>
       </header>
@@ -120,12 +121,25 @@
 
         <div id="console" hidden>
           <section id="overview" aria-labelledby="overview-title">
-            <div class="page-heading overview-heading">
-              <h1 id="overview-title" tabindex="-1"></h1>
-              <div class="toolbar-actions">
-                <button id="refresh-dashboard" class="dashboard-icon-button" type="button" aria-label="Refresh dashboard" title="Refresh dashboard"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#refresh"></use></svg></button>
-                <a class="button primary" href="#meetings"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#transcript"></use></svg>Meeting library</a>
+            <div class="overview-heading">
+              <div class="overview-intro">
+                <p id="overview-workspace" class="overview-label"></p>
+                <h1 id="overview-title" tabindex="-1">Welcome to <span>Sabha AI</span></h1>
+                <div class="toolbar-actions">
+                  <a class="button overview-library" href="#meetings"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#transcript"></use></svg>Meeting library</a>
+                  <button id="refresh-dashboard" class="dashboard-icon-button" type="button" aria-label="Refresh dashboard" title="Refresh dashboard"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#refresh"></use></svg></button>
+                </div>
               </div>
+              <section class="blocker-summary" aria-labelledby="blocker-summary-title">
+                <h2 id="blocker-summary-title">Blocker status</h2>
+                <div class="blocker-breakdown">
+                  <div id="blocker-ring" class="blocker-ring" aria-hidden="true"><div><strong id="blocker-total"></strong><span>Total</span></div></div>
+                  <dl class="blocker-legend">
+                    <div><dt><span class="status-dot" aria-hidden="true"></span>Open</dt><dd id="open-blocker-total"></dd></div>
+                    <div><dt><span class="status-dot resolved-dot" aria-hidden="true"></span>Resolved</dt><dd id="resolved-blocker-total"></dd></div>
+                  </dl>
+                </div>
+              </section>
             </div>
 
             <nav class="dashboard-nav" aria-label="Dashboard views">
@@ -138,35 +152,25 @@
 
             <div data-dashboard-view="overview">
               <div class="overview-priority">
-                <section class="dashboard-card blocker-summary" aria-labelledby="blocker-summary-title">
-                  <h2 id="blocker-summary-title">Blocker status</h2>
-                  <div class="blocker-breakdown">
-                    <div id="blocker-ring" class="blocker-ring" aria-hidden="true"><div><strong id="blocker-total"></strong><span>Total</span></div></div>
-                    <dl class="blocker-legend">
-                      <div><dt><span class="status-dot" aria-hidden="true"></span>Open</dt><dd id="open-blocker-total"></dd></div>
-                      <div><dt><span class="status-dot resolved-dot" aria-hidden="true"></span>Resolved</dt><dd id="resolved-blocker-total"></dd></div>
-                    </dl>
-                  </div>
-                </section>
                 <section class="dashboard-card attention-card" aria-labelledby="attention-title">
                   <div class="dashboard-card-heading"><h2 id="attention-title" tabindex="-1">Needs attention</h2><a class="dashboard-link" href="#blockers">All blockers <span aria-hidden="true">→</span></a></div>
                   <ul id="attention-list" class="dashboard-list"></ul>
                 </section>
-              </div>
-              <div class="overview-detail">
                 <section class="dashboard-card" aria-labelledby="overview-dependencies-title">
                   <div class="dashboard-card-heading"><h2 id="overview-dependencies-title">Dependencies</h2><a class="dashboard-link" href="#blockers">View links <span aria-hidden="true">→</span></a></div>
                   <ul id="overview-graph" class="dashboard-list"></ul>
                 </section>
-                <section class="dashboard-card" aria-labelledby="overview-notes-title">
+              </div>
+              <div class="overview-detail">
+                <section class="dashboard-card note-preview" aria-labelledby="overview-notes-title">
                   <div class="dashboard-card-heading"><h2 id="overview-notes-title">Pinned notes</h2><a class="dashboard-link" href="#notes">All notes <span aria-hidden="true">→</span></a></div>
                   <ul id="overview-note-list" class="dashboard-list"></ul>
                 </section>
+                <section class="dashboard-card dashboard-recent" aria-labelledby="recent-title">
+                  <div class="dashboard-card-heading"><h2 id="recent-title">Recent meetings</h2><a class="dashboard-link" href="#meetings">All meetings <span aria-hidden="true">→</span></a></div>
+                  <ul id="recent-meeting-list" aria-label="Recent meeting records"></ul>
+                </section>
               </div>
-              <section class="dashboard-recent" aria-labelledby="recent-title">
-                <div class="dashboard-card-heading"><h2 id="recent-title">Recent meetings</h2><a class="dashboard-link" href="#meetings">All meetings <span aria-hidden="true">→</span></a></div>
-                <ul id="recent-meeting-list" aria-label="Recent meeting records"></ul>
-              </section>
             </div>
 
             <div class="dashboard-detail-grid" data-dashboard-view="blockers" hidden>

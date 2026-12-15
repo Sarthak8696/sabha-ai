@@ -82,8 +82,10 @@ See [the voice architecture research](voice-architecture-research.md) for the co
 - [x] Rehearse new blocker capture and linking in Chromium with live OpenAI, close the room before resolving, open both evidence links, and ask about the new blocker. Check that the overview and ticket list stay in sync and that long source labels fit on mobile.
 - [x] Replay seven fictional status and ownership questions over three fresh OpenAI runs after enabling provider-side schema validation. Record an equivalent Sarvam replay when credentials are available.
 - [x] Measure the voice stages in Chromium and warm Smart Turn for the voice-enabled demo. Verified the server timing headers and streamed playback with injected audio and live OpenAI.
-- [ ] Verify the dashboard-to-meeting and Ask Sabha AI browser flows against a hosted HTTPS deployment with the physical mic and Sarvam.
+- [x] Verify the dashboard-to-meeting flow over public HTTPS. Confirm fresh visitors get separate fictional runs and the background follow-up arrives without a meeting client connected.
 - [x] In the workspace demo, ask a question by voice before and after a dependency change. Verified automatic turn submission, updated answers and source links, streamed playback, and the closed-tab follow-up with live OpenAI and injected browser mic frames.
 - [x] Check the public demo's paid voice limit across concurrent runs and restart. The keyless dependency workflow remains available independently of the budget.
-- [ ] Verify a physical microphone and Sarvam on the hosted voice flow. Two live OpenAI fixture turns took 6.51 s and 5.12 s to browser playback, above the 3 s demo target.
+- [ ] Verify Ask Sabha AI and the meeting voice flow over public HTTPS with a physical microphone and live Sarvam. Two live OpenAI fixture turns took 6.51 s and 5.12 s to browser playback, above the 3 s demo target.
 - [ ] Collect at least three unassisted demo runs and time the evidence reveal. Follow the [demo walkthrough](demo-walkthrough.md).
+- [x] Give the workspace a floating, keyboard-accessible dock and carry the same visual identity through the dashboard, Ask Sabha AI, and meeting room. Verify desktop and mobile layouts, theme switching, and the blocker-to-ticket workflow.
+- [x] Keep the welcome header and dashboard tabs in place across view changes and dock expansion. Center the compact workspace initial, anchor appearance controls at the bottom of the desktop dock, and check the mobile menu overlay and text contrast in both themes.

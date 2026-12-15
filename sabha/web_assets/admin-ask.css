@@ -4,7 +4,7 @@ body[data-admin-panel="ask"] :is(.sidebar, .toolbar) { display: none; }
 body[data-admin-panel="ask"] :is(.content, #console) { max-width: none; margin: 0; padding: 0; }
 
 #ask {
-  --ask-column: 46rem;
+  --ask-column: 49rem;
   --ask-inset: clamp(.85rem, 4vw, 2rem);
   position: relative;
   isolation: isolate;
@@ -33,7 +33,7 @@ body[data-admin-panel="ask"] :is(.content, #console) { max-width: none; margin: 
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
   gap: .5rem 1rem;
-  min-height: 3.75rem;
+  min-height: 4.4rem;
   padding-inline: var(--ask-inset);
 }
 .ask-header h1 { font: 700 1.06rem/1.2 var(--display-font); letter-spacing: -.015em; }
@@ -44,7 +44,7 @@ body[data-admin-panel="ask"] :is(.content, #console) { max-width: none; margin: 
   gap: .4rem;
   min-height: 2.75rem;
   padding: .35rem .45rem;
-  border-radius: var(--control-radius);
+  border-radius: 99rem;
   color: var(--muted);
   font-size: .85rem;
   font-weight: 600;
@@ -74,29 +74,29 @@ body[data-admin-panel="ask"] :is(.content, #console) { max-width: none; margin: 
   text-align: center;
 }
 .ask-welcome .brand-mark {
-  width: 4.65rem;
-  height: 4.65rem;
-  border-radius: 1.45rem;
-  box-shadow: 0 12px 34px color-mix(in srgb, var(--accent) 20%, transparent);
+  width: 5.35rem;
+  height: 5.35rem;
+  border-radius: 50% 50% 1.55rem 50%;
+  box-shadow: 0 0 0 .6rem var(--selected), 0 12px 28px #18382b30;
 }
 .ask-welcome h2 {
-  margin-block: 1.3rem .55rem;
-  max-width: 19ch;
-  font-size: clamp(1.9rem, 4.4vw, 3.25rem);
-  line-height: 1.04;
-  letter-spacing: -.04em;
+  margin-block: 1.85rem .65rem;
+  max-width: 17ch;
+  font-size: clamp(2.15rem, 6vw, 4.8rem);
+  line-height: .98;
+  letter-spacing: -.06em;
   text-wrap: balance;
 }
 .ask-welcome > p { font-size: .97rem; text-wrap: balance; }
 .ask-examples { display: flex; justify-content: center; flex-wrap: wrap; gap: .5rem; margin-block-start: 1.55rem; }
 .ask-examples button {
-  background: transparent;
+  background: var(--paper);
   border-radius: 4rem;
   color: var(--muted);
   font-size: .82rem;
   white-space: normal;
 }
-.ask-examples button:hover:not(:disabled) { background: var(--paper); color: var(--accent); }
+.ask-examples button:hover:not(:disabled) { background: var(--selected); color: var(--accent); }
 .ask-composer :disabled { cursor: default; }
 
 .ask-replies { display: grid; gap: 1.6rem; list-style: none; margin-block: 0; padding: 1.3rem 0 1.15rem; }
@@ -173,7 +173,7 @@ body[data-admin-panel="ask"] :is(.content, #console) { max-width: none; margin: 
   margin: 0;
   padding: .5rem .5rem .5rem .9rem;
   border: 1px solid var(--border);
-  border-radius: 1.35rem;
+  border-radius: 1.8rem;
   background: var(--paper);
   box-shadow: var(--shadow);
 }
@@ -187,8 +187,8 @@ body[data-admin-panel="ask"] :is(.content, #console) { max-width: none; margin: 
   font-size: 1rem;
 }
 .ask-composer input:focus-visible { outline-offset: 1px; }
-.ask-send { width: 2.75rem; padding: 0; background: var(--field); }
-.ask-mic { width: 3.65rem; height: 3.65rem; padding: 0; border-radius: 1rem; }
+.ask-send { width: 2.75rem; padding: 0; border-radius: 50%; background: var(--field); }
+.ask-mic { width: 3.65rem; height: 3.65rem; padding: 0; border-radius: 50%; }
 .ask-mic .ui-icon { width: 1.48rem; height: 1.48rem; }
 .ask-mic .ask-mic-stop, .ask-mic[aria-pressed="true"] .ask-mic-start { display: none; }
 .ask-mic[aria-pressed="true"] .ask-mic-stop { display: block; }
@@ -203,9 +203,9 @@ body[data-admin-panel="ask"] :is(.content, #console) { max-width: none; margin: 
   .ask-workspace { display: none; }
   .ask-header { gap: .25rem; }
   .ask-header h1 { font-size: 1rem; }
-  .ask-welcome .brand-mark { width: 3.9rem; height: 3.9rem; border-radius: 1.2rem; }
+  .ask-welcome .brand-mark { width: 3.9rem; height: 3.9rem; border-end-start-radius: 1.2rem; }
   .ask-welcome > p { font-size: .88rem; }
-  .ask-mic { width: 3.35rem; height: 3.35rem; border-radius: .88rem; }
+  .ask-mic { width: 3.35rem; height: 3.35rem; }
   .ask-composer { padding-inline-start: .65rem; }
 }
 @media (max-height: 520px) {

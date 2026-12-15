@@ -56,7 +56,7 @@ def demo_workspace_routes(store, read_state, voice_config):
     @router.get("")
     def workspace(demo_id: UUID):
         state = read_state(store, str(demo_id))
-        return {"id": str(demo_id), "name": "Launch workspace", "role": "Fictional workspace",
+        return {"id": str(demo_id), "name": "Demo workspace", "role": "Fictional workspace",
                 "settings": WorkspaceSettings(**voice_config), "room_id": state["room_id"]}
 
     @router.get("/dashboard")

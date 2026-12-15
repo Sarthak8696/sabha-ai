@@ -334,6 +334,16 @@ sequenceDiagram
 
 `SABHA_DEMO_VOICE=1` and configured server credentials enable the dashboard's **Ask Sabha AI** view. The browser reuses Smart Turn and interruptible playback from the room. A voice-enabled demo starts loading the Smart Turn model in the background. Typed and transcribed questions use the same path. The model can select up to three records and indicate whether the question needs status, outcome, ownership, or a quote. The server validates selections against the run, renders current state using the same projection as the ticket view, and adds the evidence used to support each claim. A marker can clear a dependency or mark a blocker resolved. Delivery and access outcomes remain unconfirmed without a separate record. Empty, malformed, and unrecognized selections produce a short uncertainty response. The demo saves rendered text for playback and discards temporary audio after transcription. `Server-Timing` reports turn detection, transcription, selection and time to speech provider response headers separately. Per-run limits and the optional deployment-wide daily limit apply to the Q&A. Live room requests also reserve units against the deployment-wide budget. [Public deployment](demo-deployment.md)
 
+The hosted demo runs `sabha.demo:app` as one Railway container behind a public HTTPS endpoint. It writes fictional runs, follow-ups, and voice reservations to SQLite on a persistent `/data` volume. The service reads its Sarvam credential at runtime, and the browser calls same-origin demo endpoints. [Deployment instructions](demo-deployment.md)
+
+```mermaid
+flowchart LR
+    Visitor[Visitor microphone and browser] -->|HTTPS demo requests| Demo[Railway container · sabha.demo]
+    Demo -->|Scoped runs, follow-ups, voice reservations| Volume[SQLite on /data]
+    Secret[Sealed Railway service variable] --> Demo
+    Demo <-->|Transcription, fact selection, speech| Sarvam[Sarvam API]
+```
+
 ### Reporting relationships in the demo
 
 The demo persists its ticket catalog and roster alongside meeting records in SQLite. It initializes each demo run once, including older runs on first access. A ticket's `owner_id` references a person in the same run. The **People** view reads that roster and can explicitly change a person's manager. The update runs in one transaction, rejects cycles, and affects only the current run.
