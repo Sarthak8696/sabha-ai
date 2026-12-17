@@ -4,7 +4,9 @@ Add one row for every Codex session that changes or reviews this repository. Fil
 
 | Date | Task | Surface and version | Model | Reasoning effort | Why this setting | Commits or output | Verification |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| | | | | | | | |
+| 2026-12-17 | Read-only review of the v0.2.0 claims, links and highest-risk code paths | CLI 0.174.0, `codex exec`, read-only sandbox. Started from a Claude Code session, which wrote the prompt. | `gpt-6.2-sol` | high | The review follows each claim across the docs, code, tests and CI and looks for paths the tests never reach. | [Run record](codex-runs/2026-12-17-review.md) | Confirmed the 67 Python and 6 JavaScript test counts. Reported four groups of overstated claims, stale links and three high-risk problems. Nothing was edited. |
+| 2026-12-17 | Offline verification of the v0.2.0 snapshot in an isolated copy | CLI 0.174.0, `codex exec`, workspace-write sandbox. Started from a Claude Code session, which wrote the prompt. | `gpt-6.2-sol` | medium | The task is a fixed list of commands with expected results and needs no design judgment. | [Run record](codex-runs/2026-12-17-verify.md) | 60 passed and 7 skipped, and 6 of 6 JavaScript tests passed. Uvicorn could not bind a port in the sandbox, so the approval and isolation checks ran in process and passed. |
+| 2026-12-17 | Fix the stale links the review found in the development evidence | CLI 0.174.0, `codex exec`, workspace-write sandbox. Started from a Claude Code session, which wrote the prompt, checked the diff and committed. | `gpt-6.2-sol` | medium | A mechanical edit against a written list, with each target checked against the source. | [Run record](codex-runs/2026-12-17-link-fixes.md) · commit `f8fbbbc` | Only link targets changed. Spot-checked the new line numbers and the anchor. 60 passed and 7 skipped afterwards. |
 
 Notes for each row:
 
