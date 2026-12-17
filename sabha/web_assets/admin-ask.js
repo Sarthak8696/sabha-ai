@@ -219,6 +219,7 @@ export function workspaceQuestions({ demoId, openRecord }) {
   function finishTurn({ response, message }, reply) {
     message.textContent = reply.answer;
     delete message.dataset.pending;
+    document.dispatchEvent(new CustomEvent("sabha-tour", { detail: "ask-answered" }));
     const actions = element("div", "ask-reply-actions");
     if (reply.speech_url) {
       const play = element("button", "ask-replay");

@@ -1,89 +1,38 @@
-"""Transport-independent orchestration for finished meeting turns."""
+"""Transport-independent orchestration for finished meeting turns.
+
+Every event in a room (a participant speaking, the meeting opening, a quiet timeout) runs one
+agent loop. Opening the round and moving it on after a quiet timeout are applied in code, and a
+spoken update is recorded by the model's tool call, but every word Sabha AI says is the model's.
+"""
 
 import json
-import logging
 from contextlib import closing
+from typing import Annotated, Literal
+from pydantic import BaseModel, ConfigDict, Field
+from pydantic_core import from_json
+import logging
 from dataclasses import dataclass
 from time import perf_counter
-from typing import Annotated, Literal
-from urllib.error import HTTPError, URLError
+from urllib.error import URLError
 from uuid import uuid4
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
-from pydantic_core import from_json
-
 from sabha.agent import Agent, Context, ToolBudgetExceeded
+from sabha.prompts import room_prompt, spoken
+from sabha.skills.floor import Floor
 from sabha.skills.notes import MeetingNotes, Scratchpad
 from sabha.skills.standup import Standup
+from sabha.teammates import persona_context, teammate_reply
 
 
 logger = logging.getLogger(__name__)
 
-TURN_ROUTER = (
-    "Classify the latest utterance in a meeting for Sabha AI, a feminine AI teammate. "
-    "Participants can address you as Sabha or Sabha AI. Both names refer to you. "
-    "First check whether the speaker is reporting, "
-    "quoting, or discussing a request instead of making it now. Reported requests are listen even "
-    "when the quoted words are a valid command. For example, 'He asked me yesterday to have the "
-    "assistant lead the daily check-in' is listen. 'Can you lead today's round of team updates?' "
-    "is start_standup. 'The build is still blocked, I will retry later' is listen outside a standup. "
-    "start_standup: the speaker clearly asks to begin or facilitate a group round of updates. "
-    "end_standup: the speaker clearly asks to close an in-progress standup. "
-    "An explicit request to save a note or take an action is addressed, even if it mentions a blocker "
-    "and comes from the current standup speaker. For example, 'Sabha, pause. Please note that staging "
-    "access is blocked' is addressed. 'I’m blocked on staging access' is an update from the current speaker. "
-    "standup_update: a standup is active, this is the current speaker, and they give their actual update. "
-    "addressed: a person directly addresses the assistant, requests help, or continues an exchange with it. "
-    "If someone calls your name and you acknowledge them, treat their next request as addressed to you "
-    "even when they omit your name and your acknowledgement did not ask a question. "
-    "When follows_assistant_reply is true, a request by the latest speaker continues that exchange. "
-    "Use addressed for that request unless a standup-specific label applies. "
-    "listen: speech between participants, statements of fact without a request, incidental mentions of "
-    "the assistant, and quotes of commands. An overheard blocker outside an active standup is listen. "
-    "If uncertain, use listen. Pick the most specific label. Only interpret the latest utterance as "
-    "a potential request; earlier conversation is background data."
-)
-STANDUP_EXTRACTION = (
-    " For an ordinary standup update, use standup_update and capture the latest speaker's work in one "
-    "short update. Capture a blocker only if they describe a current obstacle or dependency, and copy a short "
-    "verbatim excerpt from the latest utterance as the blocker. "
-    "If they directly ask Sabha AI to take another action or record a note, use addressed, including "
-    "when the requested note describes a blocker. A note request alone is never the person's update. "
-    "Use null for a missing blocker and for both text fields when the intent is not standup_update. "
-    "Keep the speaker's language and preserve names, identifiers, and uncertainty."
-)
-ROOM_INSTRUCTIONS = (
-    "Respond to the participant's actual request. If they only call your name, acknowledge that you are "
-    "listening and wait for their request. Do not suggest or ask about starting a standup unsolicited. "
-    "Write for a spoken meeting turn. Use plain words and stop once the useful information is delivered. "
-    "Use the tools available to fulfill the request. "
-    "You can use the scratchpad for useful context across turns. Only surface what is relevant. "
-    "During standup, you are the facilitator. Keep the floor moving. Name the next speaker in one short "
-    "prompt and do not repeat their teammate’s update. When the round ends, close briefly. Give a recap "
-    "only if someone explicitly asks for one."
-)
-ADDRESSED_INSTRUCTIONS = (
-    "\nThis is a request addressed to you. Answer it or perform the requested action. "
-    "Keep the current standup speaker on the floor and do not call a different participant."
-)
-NOTE_SAVED_REPLY = "I’ve saved that."
-TRANSCRIBE_INSTRUCTIONS = (
-    "The meeting is in silent note-taking mode. Another person is leading. Do not reply to participants "
-    "or try to run the meeting. Use the meeting note tool only for a clear decision, blocker, action item, "
-    "or detail the participant explicitly asks to record. Skip routine updates, repeated notes, and uncertain details. "
-    "Write a blocker as a short label for the work or resource, such as 'Sandbox signing key'. "
-    "The original transcript already preserves the explanation and who spoke. "
-    "Finish with no public reply."
-)
-TRANSCRIBE_FOLLOWUP_INSTRUCTIONS = (
-    "A separate process captures blockers that come up in conversation. Use kind=blocker here only when "
-    "the speaker explicitly asks you to save a blocker. Continue taking decision and action notes as usual. "
-)
-STANDUP_TOOLS = {
-    "start_standup": "standup_start",
-    "end_standup": "standup_end",
-    "standup_update": "standup_update",
-}
+
+class SpokenMeetingReply(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    sentences: list[Annotated[str, Field(min_length=1, max_length=500)]] = Field(min_length=1, max_length=4)
+
+MODEL_FAILURES = (URLError, TimeoutError, ToolBudgetExceeded)
+EVENT_SPEAKER = "Room event"
 
 
 class InvalidTurn(ValueError):
@@ -98,16 +47,8 @@ class TurnProcessingError(RuntimeError):
     pass
 
 
-class TurnDecision(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    intent: Literal["start_standup", "end_standup", "standup_update", "addressed", "listen"]
-    update: str | None
-    blocker: str | None
-
-
-class SpokenMeetingReply(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    sentences: list[Annotated[str, Field(min_length=1, max_length=500)]] = Field(min_length=1, max_length=4)
+class TeammateTurnNotOpen(InvalidTurn):
+    pass
 
 
 @dataclass(frozen=True)
@@ -118,19 +59,38 @@ class ParticipantTurn:
     text: str
     meeting: dict | None
     history: list[dict]
-
-
-class RoomStandup:
-    def __init__(self, skill, allowed):
-        self.skill = skill
-        self.allowed = allowed
-
-    def tools(self):
-        return [tool for tool in self.skill.tools() if tool.name == self.allowed]
+    present: list[dict]
 
 
 def append_reply(room, text):
     room.append(str(uuid4()), None, "Sabha AI", "agent", text)
+
+
+def _label(person):
+    return f"{person['name']} ({person['role']})" if person.get("role") else person["name"]
+
+
+def _facts(mode, present, standup, **extra):
+    return {"mode": mode, "present": [_label(person) for person in present], "standup": standup, **extra}
+
+
+def _memory(room, present, standup, history):
+    return {"participants": [person["name"] for person in present], "standup": standup,
+            "recent_transcript": history, "open_blockers": room.open_blocker_titles()}
+
+
+def _room_event(room, model, event, present):
+    """Let the model speak about something that happened in the room rather than something said."""
+    _, current = room.details()
+    context = Context(room.room_id, EVENT_SPEAKER, tuple(person["name"] for person in present))
+    facts = _facts("facilitator", present, current)
+    reply = Agent(model(), [Standup(room)]).run(
+        context, event, json.dumps(_memory(room, present, current, room.history(limit=16)), ensure_ascii=False),
+        system=lambda tools: room_prompt("facilitator", tools, facts),
+    )
+    line = spoken(reply)
+    if line:
+        append_reply(room, line)
 
 
 def compose_meeting_speech(model, messages, used_tools, emit, reserve, cancelled):
@@ -179,74 +139,54 @@ def compose_meeting_speech(model, messages, used_tools, emit, reserve, cancelled
         return (model.reply(messages, []).get("content") or "") if reserve() else ""
 
 
-def start_meeting(store, room_id, mode, present_ids):
+def start_meeting(store, model, room_id, mode, present_ids):
     with store.turn(room_id) as room:
         if room.meeting_mode() is not None:
             return room.snapshot()
         participants, current = room.details()
         if current and current["active"]:
             raise InvalidTurn("Open a new room to select a mode while an earlier standup is active.")
-        present = set(present_ids)
-        if not present or not present <= {person["id"] for person in participants}:
+        chosen = set(present_ids)
+        if not chosen or not chosen <= {person["id"] for person in participants}:
             raise InvalidTurn("Select at least one valid participant who is present.")
         room.set_meeting_mode(mode, present_ids)
         if mode == "facilitator":
-            names = tuple(person["name"] for person in participants if person["id"] in present)
-            result = Standup(room).start(Context(room_id, "Sabha AI", names))
-            append_reply(room, f"Let’s start. {result['current_speaker']}, you’re up.")
+            present = [person for person in participants if person["id"] in chosen]
+            result = Standup(room).start(Context(room_id, "Sabha AI", tuple(person["name"] for person in present)))
+            try:
+                first = result["current_speaker"]
+                _room_event(room, model, f"meeting_started: the standup just opened in facilitator mode and {first} is "
+                                         f"first to speak. Welcome the group and ask {first} for their update.", present)
+            except MODEL_FAILURES as error:
+                raise TurnProcessingError("Sabha AI couldn’t open the meeting. Try starting it again.") from error
         return room.snapshot()
 
 
-def handle_silence(store, room_id, after_position):
+def handle_silence(store, model, room_id, after_position):
     with store.turn(room_id) as room:
         mode = room.meeting_mode()
         if mode and mode["mode"] == "facilitator" and room.last_position() == after_position:
+            participants, before = room.details()
+            quiet = before["remaining"][0] if before and before["active"] and not before.get("waiting") else None
             action = Standup(room).on_silence(room_id)
             if action and "current_speaker" in action:
-                append_reply(room, f"{action['current_speaker']}, you’re up.")
+                event = (f"quiet_timeout: {quiet} did not respond, so the round moved on to "
+                         f"{action['current_speaker']}.")
             elif action and "waiting" in action:
-                append_reply(room, f"I’m still waiting on updates from {', '.join(action['waiting'])}. I’ll pause here.")
+                event = (f"quiet_timeout: nobody still to speak has answered ({', '.join(action['waiting'])}). "
+                         "The round is paused and waiting for them.")
+            else:
+                return room.snapshot()
+            present = [person for person in participants if person["id"] in set(mode["present_ids"])]
+            try:
+                _room_event(room, model, event, present)
+            except MODEL_FAILURES as error:
+                raise TurnProcessingError("Sabha AI couldn’t follow up on the quiet room. Try again shortly.") from error
         return room.snapshot()
 
 
-def classify_turn(model, participant_id, speaker, text, current, history, *, collect_update=False):
-    current_speaker = None
-    if current and current["active"]:
-        current_speaker = speaker if current.get("waiting") and speaker in current["remaining"] else current["remaining"][0]
-    context = {
-        "active_standup": bool(current and current["active"]),
-        "current_standup_speaker": current_speaker,
-        "follows_assistant_reply": (len(history) >= 2 and history[-1]["source"] == "agent"
-                                    and history[-2]["participant_id"] == participant_id),
-        "recent_turns": [{"speaker": entry["speaker"], "source": entry["source"],
-                          "body": entry["body"]} for entry in history[-6:]],
-        "latest_utterance": {"speaker": speaker, "body": text},
-    }
-    utterance = {"role": "user", "content": json.dumps(context, ensure_ascii=False)}
-    structured = getattr(model, "reply_structured", None)
-    if collect_update and current_speaker == speaker and structured:
-        try:
-            decision = structured([
-                {"role": "system", "content": TURN_ROUTER + STANDUP_EXTRACTION}, utterance,
-            ], "standup_turn", TurnDecision.model_json_schema())
-            return TurnDecision.model_validate_json(decision.get("content") or "")
-        except HTTPError as error:
-            if error.code not in (400, 422):
-                raise
-            error.close()
-            logger.warning("Standup routing schema was rejected by the configured model")
-        except (ValidationError, AttributeError, TypeError):
-            logger.warning("Standup routing returned an invalid structured response")
-    decision = model.reply([
-        {"role": "system", "content": TURN_ROUTER + " Output exactly one label and no other text."}, utterance,
-    ], [])
-    intent = (decision.get("content") or "").strip().lower()
-    return TurnDecision(intent=intent if intent in {*STANDUP_TOOLS, "addressed"} else "listen",
-                        update=None, blocker=None)
-
-
 def record_turn(store, model, room_id, participant_id, event_id, text, source, *, timings=None,
-                enqueue_extraction=None, on_sentence=None, reserve_voice=None, cancelled=None):
+                enqueue_extraction=None, connectors=None, on_sentence=None, reserve_voice=None, cancelled=None):
     text = text.strip()
     if not text:
         raise InvalidTurn("No speech or text was detected.")
@@ -254,33 +194,43 @@ def record_turn(store, model, room_id, participant_id, event_id, text, source, *
         raise InvalidTurn("Send a message of at most 4000 characters.")
     with store.turn(room_id) as room:
         participants, current = room.details()
-        speaker = next((item["name"] for item in participants if item["id"] == participant_id), None)
-        if speaker is None:
+        participant = next((item for item in participants if item["id"] == participant_id), None)
+        if participant is None:
             raise ParticipantNotFound("Participant not found in this room.")
+        speaker = participant["name"]
+        teammate = participant.get("kind") == "teammate"
+        if teammate and source != "teammate":
+            raise InvalidTurn("Simulated teammates speak for themselves.")
+        if source == "teammate" and not teammate:
+            raise ParticipantNotFound("Teammate not found in this meeting.")
         if room.has_message(event_id):
             return room.snapshot()
         meeting = room.meeting_mode()
         present_ids = set(meeting["present_ids"]) if meeting else {item["id"] for item in participants}
         if participant_id not in present_ids:
             raise ParticipantNotFound("Participant was not marked present for this meeting.")
+        if teammate:
+            floor = room.floor()
+            if not floor or floor["participant_id"] != participant_id:
+                raise TeammateTurnNotOpen(f"It isn’t {speaker}’s turn to speak.")
+            connectors = None  # A teammate talking cannot make Sabha AI act in a tracker.
         history = room.history(limit=16)
         room.append(event_id, participant_id, speaker, source, text)
-        context = Context(room_id, speaker, tuple(item["name"] for item in participants if item["id"] in present_ids))
-        turn = ParticipantTurn(context, participant_id, event_id, text, meeting, history)
+        present = [item for item in participants if item["id"] in present_ids]
+        context = Context(room_id, speaker, tuple(item["name"] for item in present),
+                          event_id=event_id, utterance=text)
+        turn = ParticipantTurn(context, participant_id, event_id, text, meeting, history, present)
         if enqueue_extraction is None:
-            return _finish_turn(room, model, turn, current, timings, on_sentence=on_sentence,
-                                reserve_voice=reserve_voice, cancelled=cancelled)
+            return _finish_turn(room, model, turn, current, timings, connectors=connectors, on_sentence=on_sentence, reserve_voice=reserve_voice, cancelled=cancelled)
         enqueue_extraction(room, event_id)
 
     # Commit the transcript and queued extraction before the reply model can fail.
     with store.turn(room_id) as room:
         _, current = room.details()
-        return _finish_turn(room, model, turn, current, timings, transcript_saved=True,
-                            on_sentence=on_sentence, reserve_voice=reserve_voice, cancelled=cancelled)
+        return _finish_turn(room, model, turn, current, timings, transcript_saved=True, connectors=connectors, on_sentence=on_sentence, reserve_voice=reserve_voice, cancelled=cancelled)
 
 
-def _finish_turn(room, model, turn, current, timings, *, transcript_saved=False,
-                 on_sentence=None, reserve_voice=None, cancelled=None):
+def _finish_turn(room, model, turn, current, timings, *, transcript_saved=False, connectors=None, on_sentence=None, reserve_voice=None, cancelled=None):
     memory = {
         "participants": turn.context.participants,
         "standup": current,
@@ -288,99 +238,102 @@ def _finish_turn(room, model, turn, current, timings, *, transcript_saved=False,
     }
     if turn.meeting and turn.meeting["mode"] == "transcribe":
         memory["existing_notes"] = room.notes()[-20:]
-        instructions = TRANSCRIBE_INSTRUCTIONS
-        if transcript_saved:
-            instructions += " " + TRANSCRIBE_FOLLOWUP_INSTRUCTIONS
+        facts = _facts("transcribe", turn.present, current, blocker_capture=transcript_saved)
         try:
             with room.note_transaction():
                 Agent(model(), [MeetingNotes(room, turn.event_id)]).run(
                     turn.context, turn.text, json.dumps(memory, ensure_ascii=False),
-                    room_instructions=instructions,
+                    system=lambda tools: room_prompt("transcribe", tools, facts),
                 )
-        except (URLError, TimeoutError, ToolBudgetExceeded):
+        except MODEL_FAILURES:
             logger.warning("Note extraction failed in room %s", turn.context.session)
         return room.snapshot()
     try:
-        room_model = model()
         started = perf_counter()
-        facilitator = bool(turn.meeting and turn.meeting["mode"] == "facilitator")
-        decision = classify_turn(room_model, turn.participant_id, turn.context.speaker, turn.text, current,
-                                 turn.history, collect_update=facilitator)
-        if timings is not None:
-            timings["intent"] = perf_counter() - started
-        intent = decision.intent
-        if intent == "standup_update" and decision.update and decision.update.strip():
-            started = perf_counter()
-            blocker = (decision.blocker or "").strip()
-            if blocker and blocker.casefold() not in turn.text.casefold():
-                blocker = ""
-            result = Standup(room, event_id=turn.event_id).update(turn.context, decision.update.strip(),
-                                                                blocker)
-            if next_speaker := result.get("current_speaker"):
-                append_reply(room, f"{next_speaker}, you’re up.")
-            elif result.get("complete"):
-                append_reply(room, "That’s everyone. Thanks.")
-            if timings is not None:
-                timings["tools_and_reply"] = perf_counter() - started
-            return room.snapshot()
-        if intent in STANDUP_TOOLS or intent == "addressed":
-            standup = Standup(room, event_id=turn.event_id)
-            note_saved = False
-            held_after_note = False
+        memory["open_blockers"] = room.open_blocker_titles()
+        label = "facilitator" if turn.meeting else "open conversation, no meeting mode selected"
+        facts = _facts(label, turn.present, current)
+        registry = connectors(room, room.workspace_id()) if connectors else None
+        standup = Standup(room, event_id=turn.event_id)
+        note_saved = False
+        held_after_note = False
 
-            def confirm_note(context):
-                nonlocal note_saved, held_after_note
-                note_saved = True
-                if facilitator:
-                    held_after_note = standup.hold_for_update(context)
+        def confirm_note(context):
+            nonlocal note_saved, held_after_note
+            note_saved = True
+            if turn.meeting and turn.meeting['mode'] == 'facilitator':
+                held_after_note = standup.hold_for_update(context)
 
-            skills = [MeetingNotes(room, turn.event_id, on_save=confirm_note if intent == "addressed" else None),
-                      Scratchpad(room)]
-            if intent in STANDUP_TOOLS:
-                skills.append(RoomStandup(standup, STANDUP_TOOLS[intent]))
-            started = perf_counter()
-            finish_speech = None
-            if intent == "addressed" and on_sentence is not None:
+        skills = [MeetingNotes(room, turn.event_id, on_save=confirm_note), Scratchpad(room), standup]
+        if any(person.get("kind") == "teammate" for person in turn.present):
+            skills.append(Floor(room))
+        provider = model()
+        finish_speech = None
+        if on_sentence is not None:
+            def finish_speech(messages, tools):
+                if held_after_note:
+                    return "I’ve saved that."
                 def reserve():
                     return reserve_voice is None or reserve_voice(room)
-
-                def finish_speech(messages, tools):
-                    if held_after_note:
-                        return NOTE_SAVED_REPLY
-                    if not reserve():
-                        return ""
-                    return compose_meeting_speech(room_model, messages, tools, on_sentence, reserve, cancelled)
-
-            try:
-                reply = Agent(room_model, skills).run(
-                    turn.context, turn.text, json.dumps(memory, ensure_ascii=False),
-                    room_instructions=ROOM_INSTRUCTIONS + (ADDRESSED_INSTRUCTIONS if intent == "addressed" else ""),
-                    finish_speech=finish_speech,
-                ).strip()
-            except (URLError, TimeoutError, ToolBudgetExceeded) as error:
-                if not note_saved:
-                    raise
-                if isinstance(error, HTTPError):
-                    error.close()
-                logger.warning("Meeting note saved before reply generation failed (%s)", type(error).__name__)
-                reply = NOTE_SAVED_REPLY
-            if timings is not None:
-                timings["tools_and_reply"] = perf_counter() - started
-            if held_after_note:
-                reply = NOTE_SAVED_REPLY
-            if turn.meeting and intent in {"standup_update", "end_standup"}:
-                _, updated = room.details()
-                if updated != current and updated is not None:
-                    if updated["active"]:
-                        reply = f"{updated['remaining'][0]}, you’re up."
-                    elif updated["remaining"]:
-                        reply = "We’ll stop there. Some updates are still pending."
-                    else:
-                        reply = "That’s everyone. Thanks."
-            if reply:
-                append_reply(room, reply)
-    except (URLError, TimeoutError, ToolBudgetExceeded) as error:
+                if not reserve():
+                    return ""
+                return compose_meeting_speech(provider, messages, tools, on_sentence, reserve, cancelled)
+        try:
+            reply = Agent(provider, skills, connectors=registry).run(
+                turn.context, turn.text, json.dumps(memory, ensure_ascii=False),
+                system=lambda tools: room_prompt("facilitator", tools, facts), finish_speech=finish_speech,
+            )
+        except MODEL_FAILURES:
+            if not note_saved:
+                raise
+            reply = "I’ve saved that."
+        if held_after_note:
+            reply = "I’ve saved that."
+        if timings is not None:
+            timings["tools_and_reply"] = perf_counter() - started
+        line = spoken(reply)
+        if line:
+            append_reply(room, line)
+    except MODEL_FAILURES as error:
         if transcript_saved:
             raise TurnProcessingError("Your update was recorded, but Sabha AI couldn’t finish its reply.") from error
         raise TurnProcessingError("Sabha AI couldn’t finish the reply. Try sending your update again.") from error
     return room.snapshot()
+
+
+TEAMMATE_REASONS = {
+    "standup": "Sabha AI is running the standup and it is your turn to give your update",
+    "asked": "Sabha AI invited you to answer something someone asked you directly",
+}
+
+
+def record_teammate_turn(store, model, room_id, participant_id, event_id, *, timings=None):
+    """Have a simulated teammate speak because it holds the floor, then let Sabha AI react."""
+    with store.connect() as db:
+        room = store.room(db, room_id)
+        participants, _ = room.details()
+        person = next((item for item in participants
+                       if item["id"] == participant_id and item.get("kind") == "teammate"), None)
+        if person is None or participant_id not in room.present_ids():
+            raise ParticipantNotFound("Teammate not found in this meeting.")
+        if room.has_message(event_id):
+            return room.snapshot()
+        floor = room.floor()
+        if not floor or floor["participant_id"] != participant_id:
+            raise TeammateTurnNotOpen(f"It isn’t {person['name']}’s turn to speak.")
+        workspace_id = room.workspace_id()
+        if workspace_id and person.get("person_id"):
+            records = persona_context(room, workspace_id, person["person_id"])
+        else:
+            records = {"person": {"name": person["name"], "role": person.get("role", "a teammate"), "manager": None},
+                       "tickets": [], "blockers": [], "roster": []}
+        transcript = room.history(limit=16)
+    # The model call happens with no lock held, so nobody else is blocked while a teammate thinks.
+    started = perf_counter()
+    try:
+        text = teammate_reply(model(), records["person"], records, transcript, TEAMMATE_REASONS[floor["reason"]])
+    except (*MODEL_FAILURES, ValueError) as error:
+        raise TurnProcessingError(f"{person['name']} couldn’t answer just now. Try again.") from error
+    if timings is not None:
+        timings["teammate"] = perf_counter() - started
+    return record_turn(store, model, room_id, participant_id, event_id, text, "teammate", timings=timings)

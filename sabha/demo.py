@@ -9,14 +9,18 @@ from uuid import UUID, uuid4
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
+from pydantic import BaseModel
 
+from sabha.connectors.demo_trackers import build_demo_registry
+from sabha.demo_budget import (ROOM_UNITS, configured_run_limit, initialize_run_units, reserve_run_units,
+                              room_units)
 from sabha.demo_voice import (_reserve_provider_starts, configured_daily_limit, demo_voice_configuration_issue,
                               demo_voice_routes, initialize_demo_voice)
 from sabha.demo_workspace import demo_tickets, demo_workspace_routes, project_blocker_status
 from sabha.followups import publish_dependency_followups, utc_now
 from sabha.providers.turn import end_of_turn, load_smart_turn
 from sabha.storage.dashboard import PendingDependencies, WorkspaceDashboard, dashboard_item_id
-from sabha.storage.demo_records import DemoRecords
+from sabha.storage.demo_records import PEOPLE, DemoRecords
 from sabha.storage.rooms import RoomNotFound, RoomStore
 from sabha.web import BrowserAssets, configured_model, configured_speech, configured_transcriber, create_app
 
@@ -35,7 +39,8 @@ logger = logging.getLogger(__name__)
 
 
 def create_demo_app(store=None, poll_seconds=0.3, *, voice_enabled=None, model=configured_model,
-                    transcribe=configured_transcriber, speech=configured_speech, score_turn=end_of_turn):
+                    transcribe=configured_transcriber, speech=configured_speech, score_turn=end_of_turn,
+                    teammate_voices=None):
     if store is None:
         data = Path(os.getenv("SABHA_DATA_DIR", ".sabha"))
         store = RoomStore(data / "competition-demo.sqlite3")
@@ -46,6 +51,7 @@ def create_demo_app(store=None, poll_seconds=0.3, *, voice_enabled=None, model=c
             disabled_reason = demo_voice_configuration_issue()
             voice_enabled = disabled_reason is None
     daily_limit = configured_daily_limit() if voice_enabled else None
+    run_limit = configured_run_limit() if voice_enabled else None
 
     async def run_worker():
         while True:
@@ -68,6 +74,8 @@ def create_demo_app(store=None, poll_seconds=0.3, *, voice_enabled=None, model=c
         store.initialize()
         DemoRecords.initialize(store)
         initialize_demo_voice(store)
+        if voice_enabled:
+            initialize_run_units(store)
         worker = asyncio.create_task(run_worker())
         warmup = asyncio.create_task(warm_turn_detector()) if voice_enabled and score_turn is end_of_turn else None
         try:
@@ -123,7 +131,9 @@ def create_demo_app(store=None, poll_seconds=0.3, *, voice_enabled=None, model=c
     @app.post("/api/demos", status_code=201)
     def start_demo():
         demo_id = str(uuid4())
-        store.create(workspace_id=demo_id, title=LIVE_ROOM)
+        store.create(workspace_id=demo_id, title=LIVE_ROOM, participants=[
+            {"name": name, "kind": "teammate", "person_id": person_id, "role": role}
+            for person_id, name, role, _ in PEOPLE])
         review = store.create(workspace_id=demo_id, title=REVIEW)
         approvals = store.create(workspace_id=demo_id, title=APPROVALS)
         board = WorkspaceDashboard(store, demo_id)
@@ -140,6 +150,27 @@ def create_demo_app(store=None, poll_seconds=0.3, *, voice_enabled=None, model=c
             board.mark(record_fixture_note(store, delivery, text, speaker, text, kind="note"), True)
         DemoRecords(store, demo_id).bootstrap(store.workspace_meeting(demo_id, review)["created_at"])
         return {"id": demo_id}
+
+    @app.post("/api/demos/{demo_id}/join")
+    def join_demo(demo_id: UUID, request: JoinRequest):
+        name = request.name.strip()
+        if not 1 <= len(name) <= MAX_NAME or not name.isprintable():
+            raise HTTPException(422, f"Use 1 to {MAX_NAME} printable characters for your name.")
+        if name.casefold() in RESERVED_NAMES:
+            raise HTTPException(409, "That name belongs to the meeting assistant. Pick another.")
+        room_id = {meeting["title"]: meeting["id"] for meeting in store.workspace_meetings(str(demo_id))}.get(LIVE_ROOM)
+        if room_id is None:
+            raise HTTPException(404, "Demo run not found. Start a new run to continue.")
+        with store.turn(room_id) as room:
+            participants, _ = room.details()
+            known = next((person for person in participants if person["name"].casefold() == name.casefold()), None)
+            if known is None:
+                if len(participants) >= MAX_PARTICIPANTS:
+                    raise HTTPException(409, "This meeting room is full.")
+                known = room.add_participant(name, "human", position=1)
+            elif known.get("kind") == "teammate":
+                raise HTTPException(409, "That name belongs to a teammate in this meeting. Pick another.")
+        return {"room_id": room_id, "participant_id": known["id"]}
 
     @app.get("/api/demos/{demo_id}")
     def read_demo(demo_id: UUID, response: Response):
@@ -159,13 +190,15 @@ def create_demo_app(store=None, poll_seconds=0.3, *, voice_enabled=None, model=c
     def room_access(request, room_id, workspace_id):
         if not workspace_id or request.query_params.get("demoRun") != workspace_id:
             raise RoomNotFound
-        # The normal room shares the public demo's provider budget.
+        # The meeting room shares the public demo's provider budget, and each run has its own smaller one.
         endpoint = request.url.path.rsplit("/", 1)[-1]
-        units = {"messages": 1, "audio": 2, "speech": 1}.get(endpoint, 0)
-        if units:
-            if not voice_enabled:
-                raise HTTPException(503, disabled_reason)
-            with store.turn(room_id) as room:
+        if endpoint not in ROOM_UNITS:
+            return
+        if not voice_enabled:
+            raise HTTPException(503, disabled_reason)
+        with store.turn(room_id) as room:
+            if units := room_units(endpoint, room):
+                reserve_run_units(room, workspace_id, units, run_limit)
                 _reserve_provider_starts(room, daily_limit, units)
 
     def reserve_room_voice(room):
@@ -179,7 +212,9 @@ def create_demo_app(store=None, poll_seconds=0.3, *, voice_enabled=None, model=c
 
     app.mount("/", create_app(store, model=model, transcribe=None if transcribe is configured_transcriber else transcribe,
                               speech=speech, score_turn=score_turn, followup_delay=0, demo_access=room_access,
-                              reserve_voice=reserve_room_voice))
+                              reserve_voice=reserve_room_voice, teammate_voices=teammate_voices,
+                              connectors=lambda room, workspace_id: build_demo_registry(room, workspace_id)
+                              if workspace_id else None))
     return app
 
 
@@ -201,6 +236,15 @@ def demo_room_ids(store, demo_id):
     if REVIEW not in room_ids or APPROVALS not in room_ids:
         raise HTTPException(404, "Demo run not found. Start a new run to continue.")
     return room_ids
+
+
+MAX_NAME = 40
+MAX_PARTICIPANTS = 12
+RESERVED_NAMES = {"sabha", "sabha ai", "sabha-ai"}
+
+
+class JoinRequest(BaseModel):
+    name: str
 
 
 def demo_state(store, demo_id):

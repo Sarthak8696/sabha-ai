@@ -1,6 +1,9 @@
 import { SILENCE_MS, SpeechTurns, speechWav } from "./turn-detection.mjs";
 import { ReplyPlayback } from "./reply-playback.mjs";
 import { LIVE_REPLY_TYPE, voiceEvents } from "./live-voice.mjs";
+import { brandGlyph, brandKinds } from "./brand-glyph.js";
+import { nextTeammateTurn, placeActions, spokenSince, trackerName } from "./room-logic.mjs";
+import { initTour } from "./tour.js";
 
 const element = id => document.getElementById(id);
 const speaker = element("speaker");
@@ -17,7 +20,9 @@ const leaveRoom = element("leave-room");
 const meetingPanel = element("meeting-panel");
 const panelToggle = element("panel-toggle");
 const followupTab = element("followups-tab");
-const panelTabs = [element("transcript-tab"), element("notes-tab"), followupTab, element("people-tab")];
+const actionsTab = element("actions-tab");
+const panelTabs = [element("transcript-tab"), element("notes-tab"), actionsTab, followupTab, element("people-tab")];
+const TEAMMATE_PAUSE_MS = 900;
 const parameters = new URLSearchParams(location.search);
 const voiceTiming = parameters.get("voiceTiming") === "1";
 const workspaceRoom = parameters.get("room");
@@ -27,6 +32,8 @@ if (workspaceRoom) {
   element("admin-link").href = demoRun ? `/admin?${new URLSearchParams({ run: demoRun })}#meetings` : "/admin#meetings";
   element("admin-link-label").textContent = "Meeting library";
 }
+if (demoRun) element("speaker-controls").hidden = true;
+const tour = demoRun ? initTour("room", { mount: document.querySelector(".top-actions") }) : null;
 let room;
 let followupsEnabled = false;
 let refreshingFollowups = false;
@@ -43,9 +50,19 @@ let attendance = new Set();
 let silenceTimer;
 let speechOnset = 0;
 let liveReply;
+let visitor;
+let thinking;
+let playingId = null;
+let teammateTimer;
+let floorFailure;
+let lastError;
+const attemptedTurns = new Set();
+const turnEvents = new Map();
 const playback = new ReplyPlayback(controls);
 
-const lastReply = state => state?.messages.findLast(entry => entry.source === "agent");
+const lastPosition = state => state?.messages.at(-1)?.position ?? 0;
+const lastSpoken = state => spokenSince(state, 0).at(-1);
+const needsJoin = () => Boolean(demoRun) && !visitor;
 
 function scopedURL(path) {
   if (!demoRun) return path;
@@ -74,11 +91,13 @@ function controls() {
   const sending = busy || draining || audioQueue.length > 0;
   const transcribing = room?.meeting?.mode === "transcribe";
   const joined = !leftRoom && Boolean(microphone || room?.meeting || room?.standup?.active);
-  element("send").disabled = sending || !room || leftRoom || Boolean(activeSpeaker);
-  message.disabled = !room || leftRoom;
+  const unjoined = needsJoin();
+  element("join-form").hidden = !unjoined || !room;
+  element("send").disabled = sending || !room || leftRoom || Boolean(activeSpeaker) || unjoined;
+  message.disabled = !room || leftRoom || unjoined;
   element("new-room").disabled = sending || joining || Boolean(activeSpeaker);
   speaker.disabled = joining || !room || leftRoom || Boolean(activeSpeaker);
-  mic.disabled = joining || !room || !navigator.mediaDevices?.getUserMedia || !window.AudioWorkletNode
+  mic.disabled = joining || !room || unjoined || !navigator.mediaDevices?.getUserMedia || !window.AudioWorkletNode
     || (!room.meeting && !microphone && attendance.size === 0);
   element("mic-label").textContent = microphone ? "Mute mic" : joined ? "Unmute mic" : "Join with mic";
   mic.setAttribute("aria-pressed", String(Boolean(microphone)));
@@ -89,20 +108,68 @@ function controls() {
   element("room-status").dataset.live = String(joined);
   leaveRoom.disabled = !joined || joining;
   mode.disabled = sending || joining || !room || Boolean(room.meeting) || Boolean(room.standup?.active);
-  startMeeting.disabled = leftRoom ? sending || joining : mode.disabled || attendance.size === 0;
+  startMeeting.disabled = unjoined || (leftRoom ? sending || joining : mode.disabled || attendance.size === 0);
   startMeeting.hidden = Boolean(room?.meeting) && !leftRoom;
   element("start-meeting-label").textContent = leftRoom ? "Rejoin in chat" : "Start in chat";
   spoken.disabled = transcribing || leftRoom;
   element("spoken-label").textContent = spokenReplies && !transcribing ? "Spoken replies on" : "Spoken replies off";
   spoken.setAttribute("aria-pressed", String(spokenReplies && !transcribing));
-  play.disabled = transcribing || leftRoom || (!playback.active && !lastReply(room));
+  play.disabled = transcribing || leftRoom || (!playback.active && !lastSpoken(room));
   element("play-label").textContent = playback.active ? "Stop reply" : "Play last reply";
   element("play-symbol").setAttribute("href", playback.active ? "/assets/icons.svg#stop" : "/assets/icons.svg#play");
   for (const tile of element("participants").children) {
-    tile.dataset.speaking = String(tile.dataset.agent === "true" ? playback.playing : tile.dataset.participant === activeSpeaker);
+    const voice = playback.playing && (tile.dataset.agent === "true" ? playingId === null : tile.dataset.participant === playingId);
+    tile.dataset.speaking = String(voice || (tile.dataset.agent !== "true" && tile.dataset.participant === activeSpeaker));
+    tile.dataset.thinking = String(Boolean(thinking) && tile.dataset.participant === thinking);
+    const state = tile.querySelector(".tile-state");
+    if (state && tile.dataset.state !== undefined) state.textContent = tile.dataset.thinking === "true" ? "Thinking…" : tile.dataset.state;
   }
   scheduleSilence();
+  scheduleTeammate();
 }
+
+function scheduleTeammate() {
+  clearTimeout(teammateTimer);
+  const next = nextTeammateTurn(room, attemptedTurns);
+  const idle = room && !leftRoom && !busy && !draining && !audioQueue.length && !activeSpeaker
+    && !playback.active && !thinking && !joining && !needsJoin();
+  if (!next || !idle) return;
+  teammateTimer = setTimeout(() => void takeTeammateTurn(next), TEAMMATE_PAUSE_MS);
+}
+
+async function takeTeammateTurn({ participantId, key }) {
+  attemptedTurns.add(key);
+  const eventId = turnEvents.get(key) ?? crypto.randomUUID();
+  turnEvents.set(key, eventId);
+  const name = room.participants.find(person => person.id === participantId)?.name ?? "A teammate";
+  thinking = participantId;
+  floorFailure = undefined;
+  const ok = await submit(`/api/rooms/${room.id}/teammates/${participantId}/turn`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ event_id: eventId }),
+  }, `${name} is thinking…`);
+  thinking = undefined;
+  if (!ok) floorFailure = { key, name, retry: lastError?.status !== 429 && lastError?.status !== 409, position: lastPosition(room) };
+  renderFloorNote();
+  controls();
+}
+
+function renderFloorNote() {
+  const note = element("floor-note");
+  note.hidden = !floorFailure;
+  if (!floorFailure) return;
+  element("floor-note-text").textContent = floorFailure.retry ? `${floorFailure.name} couldn’t answer just now.` : "";
+  element("floor-retry").hidden = !floorFailure.retry;
+  note.hidden = !floorFailure.retry;
+}
+
+element("floor-retry").addEventListener("click", () => {
+  if (!floorFailure) return;
+  attemptedTurns.delete(floorFailure.key);
+  floorFailure = undefined;
+  feedback.textContent = "";
+  renderFloorNote();
+  controls();
+});
 
 function scheduleSilence() {
   clearTimeout(silenceTimer);
@@ -203,17 +270,30 @@ function reportVoiceTiming(timing, outcome) {
 async function playReply(entry, timing) {
   if (!entry || activeSpeaker || leftRoom || room?.meeting?.mode === "transcribe") {
     reportVoiceTiming(timing, "playback_skipped");
-    return;
+    return false;
   }
   speechStatus.textContent = "";
+  playingId = entry.participant_id ?? null;
   try {
     const played = await playback.play(scopedURL(`/api/rooms/${room.id}/messages/${entry.id}/speech`), timing,
       () => reportVoiceTiming(timing, "playback_started"));
     if (!played && !timing?.audioStarted) reportVoiceTiming(timing, "playback_cancelled");
+    return played;
   } catch (error) {
     reportVoiceTiming(timing, "playback_failed");
     speechStatus.textContent = error.message;
+    return false;
+  } finally {
+    playingId = null;
     controls();
+  }
+}
+
+async function playLines(lines, timing) {
+  const onset = speechOnset;
+  for (const [index, entry] of lines.entries()) {
+    if (speechOnset !== onset || leftRoom || !spokenReplies) return;
+    if (!await playReply(entry, index === 0 ? timing : null)) return;
   }
 }
 
@@ -231,13 +311,13 @@ spoken.addEventListener("click", async () => {
   speechStatus.textContent = "";
   controls();
   if (spokenReplies) {
-    if (await enablePlayback() && spokenReplies) void playReply(lastReply(room));
+    if (await enablePlayback() && spokenReplies) void playReply(lastSpoken(room));
   } else stopReply();
 });
 
 play.addEventListener("click", async () => {
   if (playback.active) stopReply();
-  else if (await enablePlayback()) void playReply(lastReply(room));
+  else if (await enablePlayback()) void playReply(lastSpoken(room));
 });
 
 function list(target, entries) {
@@ -250,6 +330,7 @@ function list(target, entries) {
 
 function renderParticipants() {
   const next = room.standup?.active ? room.standup.remaining[0] : null;
+  element("participants").dataset.crowd = String(room.participants.length > 3);
   element("participants").replaceChildren(...[...room.participants, { name: "Sabha AI" }].map(person => {
     const tile = document.createElement("li");
     tile.dataset.active = String(person.name === next);
@@ -262,12 +343,21 @@ function renderParticipants() {
     if (person.id) avatar.textContent = person.name[0];
     else avatar.append(element("agent-avatar").content.cloneNode(true));
     const name = document.createElement("strong");
-    name.textContent = person.name;
+    name.textContent = person.id && person.id === visitor ? `${person.name} (you)` : person.name;
     const state = document.createElement("span");
     state.className = "tile-state";
     const caption = document.createElement("div");
     caption.className = "tile-caption";
     caption.append(name);
+    if (person.kind === "teammate") {
+      const role = document.createElement("small");
+      role.className = "role";
+      role.textContent = person.role ?? "Teammate";
+      const badge = document.createElement("small");
+      badge.className = "badge";
+      badge.textContent = "Simulated teammate";
+      caption.append(role, badge);
+    }
     if (person.id && !room.meeting && !room.standup?.active) {
       const label = document.createElement("label");
       label.className = "attendance";
@@ -287,6 +377,7 @@ function renderParticipants() {
     } else {
       state.textContent = !person.id ? (room.meeting?.mode === "transcribe" ? "Transcribing" : "Facilitator")
         : room.meeting && !attendance.has(person.id) ? "Absent" : person.name === next ? "Up next" : "Present";
+      tile.dataset.state = state.textContent;
       caption.append(state);
     }
     tile.append(avatar, caption);
@@ -298,7 +389,8 @@ function renderPeopleCount() {
   const count = attendance.size;
   element("people-count").textContent = `${count} present`;
   list(element("people-list"), [
-    ...room.participants.map(person => `${person.name} · ${attendance.has(person.id) ? "Present" : "Absent"}`),
+    ...room.participants.map(person => [person.name, person.kind === "teammate" ? `${person.role ?? "Teammate"} · Simulated teammate` : null,
+      attendance.has(person.id) ? "Present" : "Absent"].filter(Boolean).join(" · ")),
     `Sabha AI · ${room.meeting?.mode === "transcribe" ? "Transcribing" : "Facilitator"}`,
   ]);
 }
@@ -311,6 +403,52 @@ function renderNotes() {
   list(element("blockers"), blockers.length ? blockers : ["No blockers logged"]);
   const meetingNotes = notes.filter(note => note.kind === "note").map(note => note.body);
   list(element("notes"), meetingNotes.length ? meetingNotes : ["No notes saved"]);
+}
+
+function actionCard(action, { compact = false } = {}) {
+  const payload = action.payload;
+  const item = document.createElement("li");
+  item.className = compact ? "" : "action-card";
+  const created = payload.created !== false && !payload.duplicate;
+  const name = trackerName(payload.tracker ?? "ticket");
+  item.setAttribute("role", "group");
+  item.setAttribute("aria-label", `${created ? "Ticket created" : "Existing ticket"} ${payload.key} in ${name}`);
+  const head = document.createElement("div");
+  head.className = "action-head";
+  head.dataset.tracker = payload.tracker;
+  if (brandKinds.has(payload.tracker)) head.append(brandGlyph(payload.tracker));
+  head.append(created ? `Sabha AI created a ${name} ticket` : `Sabha AI found this ${name} ticket already exists`);
+  const title = document.createElement("div");
+  title.className = "action-title";
+  const key = document.createElement("a");
+  key.className = "action-key";
+  key.href = payload.url ?? "#";
+  key.target = "_blank";
+  key.rel = "noopener noreferrer";
+  key.textContent = payload.key;
+  title.append(key, ` · ${payload.title}`);
+  const facts = document.createElement("dl");
+  facts.className = "action-facts";
+  for (const [label, value] of [["Project", payload.project], ["Assignee", payload.owner], ["Status", payload.status]]) {
+    if (!value) continue;
+    const row = document.createElement("div");
+    const term = document.createElement("dt");
+    term.textContent = label;
+    const detail = document.createElement("dd");
+    detail.textContent = value;
+    row.append(term, detail);
+    facts.append(row);
+  }
+  item.append(head, title, facts);
+  return item;
+}
+
+function renderActions() {
+  const actions = (room.actions ?? []).filter(action => action.payload?.key);
+  actionsTab.hidden = !demoRun && !actions.length;
+  element("action-count").textContent = actions.length ? ` (${actions.length})` : "";
+  element("actions-empty").hidden = actions.length > 0;
+  element("actions-list").replaceChildren(...actions.map(action => actionCard(action, { compact: true })));
 }
 
 function renderFollowups() {
@@ -395,10 +533,13 @@ function render(next) {
     mode.value = room.meeting.mode;
     attendance = new Set(room.meeting.present_ids);
   }
-  const speakers = room.meeting ? room.participants.filter(person => attendance.has(person.id)) : room.participants;
+  const speakers = demoRun ? room.participants.filter(person => person.id === visitor)
+    : room.meeting ? room.participants.filter(person => attendance.has(person.id)) : room.participants;
   speaker.replaceChildren(...speakers.map(person => new Option(person.name, person.id)));
   if (speakers.some(person => person.id === previous)) speaker.value = previous;
-  transcript.replaceChildren(...room.messages.map(entry => {
+  const actions = (room.actions ?? []).filter(action => action.payload?.key);
+  const placed = placeActions(room.messages, actions);
+  transcript.replaceChildren(...room.messages.flatMap(entry => {
     const row = document.createElement("li");
     row.id = `utterance-${entry.id}`;
     row.tabIndex = -1;
@@ -409,28 +550,39 @@ function render(next) {
     name.textContent = entry.source === "agent" ? "Sabha AI" : entry.speaker;
     const source = document.createElement("small");
     if (entry.source === "microphone") source.textContent = "Voice";
+    else if (entry.source === "teammate") source.textContent = "Simulated teammate";
     meta.append(name, source);
     const body = document.createElement("p");
     body.className = "message-body";
     body.textContent = entry.body;
     row.append(meta, body);
-    return row;
-  }));
+    return [row, ...(placed.after.get(entry.id) ?? []).map(action => actionCard(action))];
+  }).concat(placed.loose.map(action => actionCard(action))));
   element("empty").hidden = room.messages.length !== 0;
   transcript.scrollTop = transcript.scrollHeight;
   const standup = room.standup;
+  const yourTurn = Boolean(visitor) && standup?.active && !standup.waiting
+    && room.participants.find(person => person.name === standup.remaining[0])?.id === visitor;
   const stageStatus = room.meeting?.mode === "transcribe" ? "Transcribing only"
     : standup?.waiting ? `Still waiting for ${standup.remaining.join(", ")}`
-    : standup?.active ? `Up next · ${standup.remaining[0]}`
+    : standup?.active ? `Up next · ${standup.remaining[0]}${yourTurn ? " (you)" : ""}`
     : standup?.remaining.length ? `Ended · Missing ${standup.remaining.join(", ")}`
     : standup ? "Standup complete" : "Waiting to start";
   element("standup-state").textContent = stageStatus;
-  element("stage-caption").textContent = stageStatus;
+  element("stage-caption").textContent = yourTurn ? `${stageStatus} · type your update or unmute the mic` : stageStatus;
+  const teammates = room.participants.filter(person => person.kind === "teammate").map(person => person.name);
+  if (teammates.length) {
+    element("join-intro").textContent = `You’ll meet ${teammates.join(", ")} (simulated teammates) and Sabha AI, who runs the meeting. Pick the name they’ll see.`;
+  }
+  if (floorFailure && floorFailure.position !== lastPosition(room)) floorFailure = undefined;
+  renderFloorNote();
   renderParticipants();
   renderPeopleCount();
   renderNotes();
+  renderActions();
   renderFollowups();
   controls();
+  tour?.sync({ room, visitor });
 }
 
 async function createRoom(restore = false) {
@@ -459,6 +611,8 @@ async function createRoom(restore = false) {
     }
     pending = undefined;
     render(next);
+    const remembered = demoRun && sessionStorage.getItem(`sabhaVisitor:${demoRun}`);
+    if (remembered && !visitor) await joinAs(remembered).catch(() => sessionStorage.removeItem(`sabhaVisitor:${demoRun}`));
     const source = restore && element(location.hash.slice(1));
     if (source && transcript.contains(source)) {
       selectPanel(panelTabs[0]);
@@ -534,8 +688,9 @@ async function submit(path, options, status, timing, canStream = false) {
   feedback.textContent = status;
   controls();
   try {
-    const previousReply = lastReply(room)?.id;
+    const before = lastPosition(room);
     const previousOnset = speechOnset;
+    lastError = undefined;
     if (timing) timing.submitted = performance.now();
     const { snapshot, streamed } = canStream && spokenReplies && room.meeting?.mode !== "transcribe"
       ? await requestSpokenTurn(path, options, timing)
@@ -543,14 +698,15 @@ async function submit(path, options, status, timing, canStream = false) {
     render(snapshot);
     if (timing) timing.replyReady = performance.now();
     feedback.textContent = "";
-    const reply = lastReply(room);
-    if (reply && reply.id !== previousReply) {
+    const lines = spokenSince(room, before);
+    if (lines.length) {
       if (!spokenReplies) reportVoiceTiming(timing, "chat_only");
       else if (speechOnset !== previousOnset) reportVoiceTiming(timing, "playback_superseded");
-      else if (!streamed) void playReply(reply, timing);
+      else if (!streamed) void playLines(lines, timing);
     } else reportVoiceTiming(timing, "no_reply");
     return true;
   } catch (error) {
+    lastError = error;
     reportVoiceTiming(timing, "turn_failed");
     feedback.textContent = error.message;
     return false;
@@ -560,6 +716,34 @@ async function submit(path, options, status, timing, canStream = false) {
     if (!draining) void drainAudio();
   }
 }
+
+async function joinAs(name) {
+  const joined = await api(`/api/demos/${encodeURIComponent(demoRun)}/join`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }),
+  });
+  visitor = joined.participant_id;
+  sessionStorage.setItem(`sabhaVisitor:${demoRun}`, name);
+  attendance.add(visitor);
+  render(await api(`/api/rooms/${room.id}`));
+  speaker.value = visitor;
+  controls();
+}
+
+element("join-form").addEventListener("submit", async event => {
+  event.preventDefault();
+  const error = element("join-error");
+  const button = element("join-submit");
+  error.textContent = "";
+  button.disabled = true;
+  try {
+    await joinAs(element("join-name").value);
+    message.focus();
+  } catch (failure) {
+    error.textContent = failure.message;
+  } finally {
+    button.disabled = false;
+  }
+});
 
 element("composer").addEventListener("submit", async event => {
   event.preventDefault();
@@ -695,7 +879,7 @@ mic.addEventListener("click", async () => {
   }
 });
 
-window.addEventListener("pagehide", () => { stopReply(); stopMic(); clearTimeout(silenceTimer); });
+window.addEventListener("pagehide", () => { stopReply(); stopMic(); clearTimeout(silenceTimer); clearTimeout(teammateTimer); });
 window.setInterval(refreshFollowups, 2000);
 document.addEventListener("visibilitychange", refreshFollowups);
 element("new-room").addEventListener("click", () => createRoom());

@@ -72,7 +72,13 @@ class RoomTests(unittest.TestCase):
                         self.assertEqual(cached.headers["cache-control"], "no-cache")
 
     def test_facilitator_starts_first_and_uses_confirmed_attendance(self):
-        with self.client(ScriptedModel()) as client:
+        events = []
+
+        def open_meeting(messages, tools):
+            events.append(messages[-1]["content"])
+            return {"content": "Welcome. Lee, whenever you are ready."}
+
+        with self.client(ScriptedModel(open_meeting)) as client:
             room = client.post("/api/rooms").json()
             path = f"/api/rooms/{room['id']}"
             present = [room["participants"][1]["id"]]
@@ -81,21 +87,26 @@ class RoomTests(unittest.TestCase):
             self.assertEqual(result["standup"]["remaining"], ["Lee"])
             self.assertEqual(len(result["messages"]), 1)
             self.assertEqual(result["messages"][0]["source"], "agent")
-            self.assertIn("Lee, you’re up", result["messages"][0]["body"])
-            self.assertNotIn("Priya", result["messages"][0]["body"])
+            self.assertEqual(result["messages"][0]["body"], "Welcome. Lee, whenever you are ready.")
+            self.assertIn("Lee is first", events[0])
+            self.assertNotIn("Priya", events[0])
+            # Starting again is a no-op: the script has no second reply to give.
             self.assertEqual(result, client.post(path + "/start", json=start).json())
 
     def test_facilitator_moves_on_without_repeating_updates_and_resumes_missing_updates(self):
         model = ScriptedModel(
-            "standup_update", tool_call("standup_update", update="Finished the deploy checks"),
-            "Priya finished the deploy checks. Lee, you’re up.",
-            "standup_update", tool_call("standup_update", update="Reviewed migration"), "Lee reviewed migration.",
+            "Welcome, everyone. Priya, you first.",
+            "Priya seems to be away. Lee, can you go?",
+            "Nobody has answered. I will wait here.",
+            tool_call("standup_update", update="Finished the deploy checks"), "Thanks Priya. Lee, you are next.",
+            tool_call("standup_update", update="Reviewed migration"), "That is the whole round. Good work.",
         )
         with self.client(model) as client:
             room = client.post("/api/rooms").json()
             path = f"/api/rooms/{room['id']}"
             state = client.post(path + "/start", json={"mode": "facilitator", "present_ids": [
                 person["id"] for person in room["participants"]]}).json()
+            self.assertEqual(state["messages"][-1]["body"], "Welcome, everyone. Priya, you first.")
 
             def quiet(position):
                 return client.post(path + "/silence", json={"after_position": position}).json()
@@ -103,22 +114,23 @@ class RoomTests(unittest.TestCase):
             state = quiet(1)
             self.assertEqual(quiet(1), state)
             self.assertEqual(state["standup"]["remaining"], ["Lee", "Priya"])
-            self.assertIn("Lee, you’re up", state["messages"][-1]["body"])
+            self.assertEqual(state["messages"][-1]["body"], "Priya seems to be away. Lee, can you go?")
             state = quiet(2)
             self.assertTrue(state["standup"]["active"] and state["standup"]["waiting"])
+            self.assertEqual(state["messages"][-1]["body"], "Nobody has answered. I will wait here.")
             self.assertEqual(quiet(3), state)
             state = self.say(client, room, "I finished the deploy checks.")
             self.assertEqual(state["standup"]["remaining"], ["Lee"])
-            self.assertEqual(state["messages"][-1]["body"], "Lee, you’re up.")
+            self.assertEqual(state["messages"][-1]["body"], "Thanks Priya. Lee, you are next.")
             final = self.say(client, room, "I reviewed the migration.", speaker=1)
             self.assertFalse(final["standup"]["active"])
             self.assertEqual(final["standup"]["remaining"], [])
             self.assertEqual(len(final["standup"]["updates"]), 2)
-            self.assertEqual(final["messages"][-1]["body"], "That’s everyone. Thanks.")
+            self.assertEqual(final["messages"][-1]["body"], "That is the whole round. Good work.")
 
     def test_standup_blocker_is_saved_as_a_note_with_its_transcript_event(self):
-        model = ScriptedModel("standup_update", tool_call("standup_update", update="Preparing test build",
-                                                         blocker="Waiting on sample credentials"), "Saved.")
+        model = ScriptedModel("Priya, go ahead.", tool_call("standup_update", update="Preparing test build",
+                                                           blocker="Waiting on sample credentials"), "Noted.")
         with self.client(model) as client:
             room = client.post("/api/rooms").json()
             path = f"/api/rooms/{room['id']}"
@@ -128,16 +140,15 @@ class RoomTests(unittest.TestCase):
             self.assertEqual(result["standup"]["updates"][0]["blocker_event_id"], event_id)
             self.assertEqual(result["notes"], [{"event_id": event_id, "kind": "blocker",
                                                  "body": "Waiting on sample credentials"}])
+            self.assertEqual(result["messages"][-1]["body"], "Noted.")
             self.assertEqual(self.say(client, room, "I’m waiting on sample credentials.", event_id=event_id), result)
 
     def test_structured_facilitator_extracts_update_and_preserves_direct_requests(self):
-        model = ScriptedModel(tool_call("save_meeting_note", kind="note", body="Run smoke tests Friday"),
-                              "Saved. Lee, your turn.")
-        model.reply_structured = Mock(side_effect=[
-            {"content": json.dumps({"intent": "addressed", "update": None, "blocker": None})},
-            {"content": json.dumps({"intent": "standup_update", "update": "Checked the deploy",
-                                    "blocker": "waiting on staging credentials"})},
-        ])
+        model = ScriptedModel("Priya, go ahead.",
+                              tool_call("save_meeting_note", kind="note", body="Run smoke tests Friday"),
+                              "Saved. Lee, your turn.",
+                              tool_call("standup_update", update="Checked the deploy", blocker="waiting on staging credentials"),
+                              "Lee, you’re up.")
         with self.client(model) as client:
             room = client.post("/api/rooms").json()
             client.post(f"/api/rooms/{room['id']}/start", json={"mode": "facilitator",
@@ -149,18 +160,17 @@ class RoomTests(unittest.TestCase):
             pause = client.post(f"/api/rooms/{room['id']}/silence", json={"after_position": state["messages"][-1]["position"]})
             self.assertEqual(pause.json(), state)
             event_id = str(uuid4())
-            state = self.say(client, room, "I checked the deploy and I'm waiting on staging credentials.",
+            state = self.say(client, room, "I checked the deploy and I’m waiting on staging credentials.",
                              event_id=event_id)
             self.assertEqual(state["standup"]["remaining"], ["Lee"])
             self.assertNotIn("held_for_update", state["standup"])
             self.assertEqual(state["messages"][-1]["body"], "Lee, you’re up.")
             self.assertIn({"event_id": event_id, "kind": "blocker", "body": "waiting on staging credentials"},
                           state["notes"])
-            self.assertEqual(model.reply_structured.call_count, 2)
 
     def test_meeting_speech_starts_before_generation_finishes_and_saves_the_reply(self):
         first_clip = Event()
-        model = ScriptedModel("addressed", tool_call("speak_to_meeting"), "addressed",
+        model = ScriptedModel(tool_call("speak_to_meeting"),
                               tool_call("save_meeting_note", kind="blocker", body="Staging access"), "Saved.")
 
         def stream(*_):
@@ -220,7 +230,7 @@ class RoomTests(unittest.TestCase):
                 calls.append(segment.getnframes() // 16000)
             return f"Part {len(calls)}. " + "Still speaking. " * 200
 
-        with self.client(ScriptedModel("listen"), transcribe=transcribe) as client:
+        with self.client(ScriptedModel("[silent]"), transcribe=transcribe) as client:
             room = client.post("/api/rooms").json()
             response = client.post(f"/api/rooms/{room['id']}/audio", params={
                 "participant_id": room["participants"][0]["id"], "event_id": str(uuid4()),
@@ -228,7 +238,7 @@ class RoomTests(unittest.TestCase):
             self.assertEqual(response.status_code, 200, response.text)
             self.assertEqual(calls, [60, 60, 20])
             self.assertIn("transcribe;dur=", response.headers["Server-Timing"])
-            self.assertIn("intent;dur=", response.headers["Server-Timing"])
+            self.assertIn("tools_and_reply;dur=", response.headers["Server-Timing"])
             self.assertIn("meeting;dur=", response.headers["Server-Timing"])
             messages = response.json()["messages"]
             self.assertEqual(len(messages), 1)
@@ -308,11 +318,16 @@ class RoomTests(unittest.TestCase):
             self.assertEqual(fields["temperature"], 0.6)
             return BufferedReader(BytesIO(b"fictional MP3"))
 
-        chat_reply = {"content": json.dumps({"intent": "standup_update", "update": "Reviewed the test project.",
-                                             "blocker": "an unsupported obstacle"})}
+        def completion(message):
+            return {"choices": [{"message": message}]}
+
+        update = tool_call("standup_update", update="Reviewed the test project.", blocker="an unsupported obstacle")
+        update["tool_calls"][0]["id"] = "call-1"
+        chat_replies = [completion({"content": "Priya, whenever you are ready."}), completion(update),
+                        completion({"content": "Thanks. Lee, your turn."})]
         with patch.dict("os.environ", {"SARVAM_API_KEY": "fixture-key"}, clear=True), patch(
             "sabha.providers.speech.urlopen", side_effect=speech_request,
-        ), patch("sabha.providers.chat.request_json", return_value={"choices": [{"message": chat_reply}]}) as chat, \
+        ), patch("sabha.providers.chat.request_json", side_effect=chat_replies) as chat, \
                 TestClient(create_app(self.store)) as client:
             room = client.post("/api/rooms").json()
             url = f"/api/rooms/{room['id']}"
@@ -326,14 +341,16 @@ class RoomTests(unittest.TestCase):
             self.assertEqual(result["standup"]["updates"][0]["blocker"], "")
             self.assertEqual(result["notes"], [])
             handoff = result["messages"][-1]
-            self.assertEqual(handoff["body"], "Lee, you’re up.")
+            self.assertEqual(handoff["body"], "Thanks. Lee, your turn.")
             self.assertEqual(client.get(url + f"/messages/{handoff['id']}/speech").content, b"fictional MP3")
-            self.assertEqual(chat.call_count, 1)
+            self.assertEqual(chat.call_count, 3)
             endpoint, headers, request = chat.call_args.args
             self.assertEqual(endpoint, "https://api.sarvam.ai/v1/chat/completions")
             self.assertEqual(headers, {"api-subscription-key": "fixture-key"})
             self.assertEqual(request["model"], "sarvam-105b-conversations")
-            self.assertEqual(request["response_format"]["json_schema"]["name"], "standup_turn")
+            self.assertIn("standup_update", [tool["function"]["name"] for tool in request["tools"]])
+            self.assertEqual(request["messages"][0]["role"], "system")
+            self.assertIn("scrum master", request["messages"][0]["content"])
 
     def test_openai_transcription_override_is_independent(self):
         from sabha.web import configured_model, configured_transcriber
@@ -368,7 +385,9 @@ class RoomTests(unittest.TestCase):
             self.assertEqual(client.post(path, content=b"bad wav", headers=headers).status_code, 422)
 
     def test_browser_can_read_missing_or_rejected_speech_credentials(self):
-        with patch.dict("os.environ", {}, clear=True), self.client(ScriptedModel()) as client:
+        with patch.dict("os.environ", {}, clear=True), self.client(
+            ScriptedModel("Priya, whenever you are ready."),
+        ) as client:
             room = client.post("/api/rooms").json()
             path = f"/api/rooms/{room['id']}"
             started = client.post(path + "/start", json={
@@ -404,28 +423,31 @@ class RoomTests(unittest.TestCase):
             self.assertEqual(transcript, client.post(path + "/silence", json={"after_position": 1}).json())
 
     def test_model_handles_wake_followup_and_notes_outside_standup(self):
-        def route_followup(messages, tools):
-            self.assertFalse(tools)
-            self.assertTrue(json.loads(messages[-1]["content"])["follows_assistant_reply"])
-            return {"content": "addressed"}
+        def follow_up(messages, tools):
+            memory = json.loads(messages[1]["content"].split("\n", 1)[1])
+            self.assertEqual(memory["recent_transcript"][-1]["source"], "agent")
+            self.assertIn("open conversation", messages[0]["content"])
+            return {"content": "Yes, what would you like me to note?"}
 
         def save(messages, tools):
-            self.assertIn("staging credentials", messages[-2]["content"])
-            self.assertNotIn("standup_start", {tool["function"]["name"] for tool in tools})
+            self.assertIn("staging credentials", json.dumps(messages))
             return tool_call("save_meeting_note", kind="blocker", body="Waiting on staging credentials.")
 
-        model = ScriptedModel("listen", "addressed", "I’m listening.", route_followup, save, "I saved the blocker.")
+        model = ScriptedModel("[silent]", "I’m listening.", follow_up, save, "I saved the blocker.")
         with self.client(model) as client:
             room = client.post("/api/rooms").json()
             path = f"/api/rooms/{room['id']}"
             self.assertEqual(len(self.say(client, room, "The deploy is waiting on staging credentials.")["messages"]), 1)
             self.assertEqual(self.say(client, room, "Sabha?")["messages"][-1]["body"], "I’m listening.")
+            reply = self.say(client, room, "Can you note something down?")
+            self.assertEqual(reply["messages"][-1]["body"], "Yes, what would you like me to note?")
             event_id = str(uuid4())
-            result = self.say(client, room, "Can you note down that blocker?", event_id=event_id)
+            result = self.say(client, room, "That blocker about the credentials.", event_id=event_id)
             self.assertIsNone(result["standup"])
             self.assertEqual(result["notes"], [{"event_id": event_id, "kind": "blocker",
                                                 "body": "Waiting on staging credentials."}])
-            self.assertEqual(result, self.say(client, room, "Can you note down that blocker?", event_id=event_id))
+            self.assertEqual(result["messages"][-1]["body"], "I saved the blocker.")
+            self.assertEqual(result, self.say(client, room, "That blocker about the credentials.", event_id=event_id))
             self.assertEqual(result, client.get(path).json())
 
     def test_scratchpad_is_readable_by_the_agent_and_private_to_the_room(self):
@@ -439,9 +461,9 @@ class RoomTests(unittest.TestCase):
             return {"content": "I don’t have an environment recorded here."}
 
         model = ScriptedModel(
-            "addressed", tool_call("write_scratchpad", title="environment", body="Use test environment Aurora."),
-            "I’ll remember that.", "addressed", tool_call("read_scratchpad", title="environment"), read_result,
-            "addressed", tool_call("read_scratchpad", title="environment"), other_room_result,
+            tool_call("write_scratchpad", title="environment", body="Use test environment Aurora."),
+            "I’ll remember that.", tool_call("read_scratchpad", title="environment"), read_result,
+            tool_call("read_scratchpad", title="environment"), other_room_result,
         )
         with self.client(model) as client:
             room = client.post("/api/rooms").json()
@@ -461,7 +483,7 @@ class RoomTests(unittest.TestCase):
             spoken.append(text)
             return BufferedReader(BytesIO(b"audio"))
 
-        model = ScriptedModel("start_standup", tool_call("standup_start"), "Priya, please share your update.")
+        model = ScriptedModel(tool_call("standup_start"), "Priya, please share your update.")
         with self.client(model, speech=speech) as client:
             room = client.post("/api/rooms").json()
             path = f"/api/rooms/{room['id']}/messages"
@@ -500,9 +522,9 @@ class RoomTests(unittest.TestCase):
             return {"content": "That wraps up the standup."}
 
         model = ScriptedModel(
-            "listen", "start_standup", tool_call("standup_start"), "Priya, you’re up.",
-            "standup_update", tool_call("standup_update", update="Tested deploy", blocker="Access"), "Lee, you’re up.",
-            "standup_update", tool_call("standup_update", update="Reviewed migration", blocker="No blockers."), complete,
+            "[silent]", tool_call("standup_start"), "Priya, go ahead.",
+            tool_call("standup_update", update="Tested deploy", blocker="Access"), "Lee, you are next.",
+            tool_call("standup_update", update="Reviewed migration", blocker="No blockers."), complete,
         )
         phrase = "Shall we get everyone’s updates rolling now, Sabha AI?"
         with self.client(model, transcribe=lambda _: phrase) as client:

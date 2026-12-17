@@ -1,0 +1,44 @@
+.tour-button { white-space: nowrap; }
+.tour-button::before {
+  content: "?";
+  display: inline-grid; place-items: center;
+  width: 1.15rem; height: 1.15rem;
+  border: 1.5px solid currentColor; border-radius: 50%;
+  font-size: .72rem; font-weight: 750; line-height: 1;
+}
+
+.driver-popover.sabha-tour {
+  max-width: min(22rem, calc(100vw - 1.5rem));
+  padding: 1rem 1.1rem;
+  color: var(--ink, #f3eefb);
+  background: var(--paper, #25222d);
+  border: 1px solid var(--signal-line, #6a5b86);
+  border-radius: var(--surface-radius, 1rem);
+  box-shadow: 0 18px 48px #000a;
+  font-family: var(--ui-font, system-ui, sans-serif);
+}
+.sabha-tour .driver-popover-title {
+  color: var(--ink, #f3eefb);
+  font: 700 1.08rem/1.25 var(--display-font, inherit);
+  letter-spacing: -.02em;
+}
+.sabha-tour .driver-popover-description { color: var(--muted, #c3bccf); font-size: .92rem; line-height: 1.5; }
+.sabha-tour .driver-popover-description p + p { margin-top: .6rem; }
+.sabha-tour .tour-hint { color: var(--accent, #e8c36a); font-weight: 650; }
+.sabha-tour q { display: block; margin: .65rem 0 .45rem; padding: .5rem .65rem; border-inline-start: 2px solid var(--accent, #e8c36a); color: var(--ink, #f3eefb); quotes: none; }
+.sabha-tour .tour-example, .sabha-tour .driver-popover-next-btn:not(.tour-skip) {
+  background: var(--action, #e8c36a); color: var(--on-action, #1f1b10); border-color: var(--action-border, #e8c36a);
+}
+.sabha-tour button {
+  min-height: 2.25rem; padding: .35rem .8rem;
+  border: 1px solid var(--control-border, #6a5b86); border-radius: var(--control-radius, .6rem);
+  background: transparent; color: var(--ink, #f3eefb);
+  font: 640 .85rem/1 var(--ui-font, inherit); text-shadow: none; cursor: pointer;
+}
+.sabha-tour .driver-popover-progress-text { color: var(--muted, #c3bccf); font-size: .8rem; }
+.sabha-tour .driver-popover-close-btn { min-height: 0; padding: 0; border: 0; color: var(--muted, #c3bccf); }
+.sabha-tour .driver-popover-arrow-side-top.driver-popover-arrow { border-top-color: var(--paper, #25222d); }
+.sabha-tour .driver-popover-arrow-side-bottom.driver-popover-arrow { border-bottom-color: var(--paper, #25222d); }
+.sabha-tour .driver-popover-arrow-side-left.driver-popover-arrow { border-left-color: var(--paper, #25222d); }
+.sabha-tour .driver-popover-arrow-side-right.driver-popover-arrow { border-right-color: var(--paper, #25222d); }
+.sabha-tour :focus-visible { outline: 2px solid var(--accent, #e8c36a); outline-offset: 2px; }

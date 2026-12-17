@@ -26,7 +26,7 @@ RESOLUTION = "The sandbox account is ready and the fixture rollout is unblocked.
 class FictionalMeetingModel:
     def __init__(self):
         self.extractions = []
-        self.fail_next_classification = False
+        self.fail_next_reply = False
         self.fail_next_extraction = False
 
     def reply(self, messages, tools):
@@ -50,11 +50,11 @@ class FictionalMeetingModel:
             confirmed = [item["id"] for item in payload["candidates"] if item["evidence"] == RESOLUTION]
             opened = [item["id"] for item in payload["openings"] if item["evidence"] == BLOCKER]
             return {"content": json.dumps({"confirmed": confirmed, "opened": opened})}
-        if messages[0]["content"].startswith("Classify the latest utterance"):
-            if self.fail_next_classification:
-                self.fail_next_classification = False
+        if messages[0]["content"].startswith("You are Sabha AI"):
+            if self.fail_next_reply:
+                self.fail_next_reply = False
                 raise URLError("fixture live reply unavailable")
-            return {"content": "listen"}
+            return {"content": "[silent]"}
         return {"content": ""}
 
 
@@ -170,7 +170,7 @@ class ProactiveFollowupTests(unittest.TestCase):
     def test_live_reply_failure_cannot_rollback_the_followup_job(self):
         with self.client() as client:
             room = client.post("/api/rooms").json()
-            self.model.fail_next_classification = True
+            self.model.fail_next_reply = True
             response = client.post(f"/api/rooms/{room['id']}/messages", json={
                 "participant_id": room["participants"][0]["id"], "event_id": str(uuid4()), "text": BLOCKER,
             })

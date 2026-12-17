@@ -24,5 +24,5 @@ include = ["sabha*"]
 namespaces = false
 
 [tool.setuptools.package-data]
-sabha = ["web_assets/*"]
+sabha = ["web_assets/*", "web_assets/vendor/*/*"]
 "sabha.storage" = ["sql/*.sql"]

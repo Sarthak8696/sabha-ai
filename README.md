@@ -15,11 +15,13 @@ python3 -m pip install -r requirements-web.txt
 SABHA_DEMO_VOICE=1 python3 -m uvicorn sabha.demo:app --host 127.0.0.1 --port 8001
 ```
 
-Open [the local dashboard](http://127.0.0.1:8001). Set `SARVAM_API_KEY` in the server environment to enable spoken and typed questions. The dashboard and fictional records are browsable without a key. A hosted workspace can configure its provider on the server so visitors can open it without their own key.
+Open [the local dashboard](http://127.0.0.1:8001). The first visit starts a guided tour that highlights what to click next. Select **Tour** to start it again. Set the provider keys in the server environment to enable the meeting and spoken or typed questions (see [the demo settings](docs/local-operations.md#run-the-workspace-demo-with-a-full-meeting)). The dashboard and fictional records are browsable without a key.
 
-1. **Ask Sabha AI** opens a separate question view with text and microphone input. Ask “What’s the status of the Checkout rollout?” and follow its sources to the ticket or meeting excerpt.
-2. **Open demo room** opens the live meeting room. Choose **Facilitator** for a led standup, or **Transcribe** for quiet capture.
-3. Back on the dashboard, resolve **Staging access**. Ask about Checkout again. The task is ready to verify, with rollout confirmation still pending. Payments stays blocked on its own security review.
+1. **Integrations** lists the simulated Jira and GitLab connectors available in the demo. They save records to the fictional workspace. Switch one off and Sabha AI loses that tool in the meeting.
+2. **Ask Sabha AI** opens a separate question view with text and microphone input. Ask “What’s the status of the Checkout rollout?” and follow its sources to the ticket or meeting excerpt.
+3. **Open demo room**, join with a name, and start a Facilitator standup with four simulated teammates. Sabha AI opens it in her own words and asks each person for an update.
+4. Ask her to “create a ticket for the flaky checkout test and assign it to Lee”. She picks Jira or GitLab and calls its tool, and the ticket appears as a card in the chat and on the **Tickets** board.
+5. Back on the dashboard, resolve **Staging access**. Ask about Checkout again. The task is ready to verify, with rollout confirmation still pending. Payments stays blocked on its own security review.
 
 Other questions to try include “What improved search latency?”, “Who owns the support handoff?”, and “Has Checkout shipped?”
 
@@ -33,7 +35,8 @@ Other questions to try include “What improved search latency?”, “Who owns 
 | Capture decisions and blockers | Saves meeting notes against their source utterances. The workspace dashboard shows open blockers, dependencies, recent meetings, and tickets. |
 | Answer status questions | Combines current ticket and dependency state with meeting updates in the demo workspace. Answers link back to their sources. |
 | Follow up after the meeting | A server worker can notice that tracked dependencies cleared and post one evidence-linked follow-up while the browser is closed. The owner still confirms whether work can resume. |
-| Extend the agent | The CLI supports pluggable tools and read-only Jira queries. GitHub and GitLab connectors, ticket creation, and stakeholder delivery are planned. External issue creation requires approval. |
+| Act on request | In the demo, Sabha AI searches and creates issues through simulated Jira and GitLab tools backed by the demo workspace. Creation is retry-safe and capped per run. Creating issues in a real tracker still requires approval. |
+| Extend the agent | The CLI supports pluggable tools and read-only Jira queries. Stakeholder delivery is planned. |
 
 ## Run the product locally
 
@@ -61,7 +64,7 @@ Generate the same meeting lines with multiple Sarvam voices using the [voice aud
 ```sh
 python3 -m pip install -e '.[web,test,postgres]' pytest
 python3 -m pytest -q
-node --test tests/turn-detection.test.mjs
+node --test tests/turn-detection.test.mjs tests/room-logic.test.mjs tests/tour-flow.test.mjs
 ```
 
 The test suite covers the browser room, extraction, connector behavior, and retry-safe follow-ups. Workspace tests that need Postgres run when `SABHA_TEST_CONTROL_DSN` points to an isolated test database.

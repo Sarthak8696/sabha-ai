@@ -1,6 +1,8 @@
 import { meetingLibrary } from "./admin-meetings.js";
 import { workspaceDashboard } from "./admin-dashboard.js";
 import { workspaceQuestions } from "./admin-ask.js";
+import { brandGlyph, brandKinds } from "./brand-glyph.js";
+import { initTour } from "./tour.js";
 
 const byId = id => document.getElementById(id);
 const workspacePicker = byId("workspaces");
@@ -14,7 +16,7 @@ const accessCode = byId("access-code");
 const signInError = byId("sign-in-error");
 const demo = document.documentElement.dataset.demo === "true";
 const navigation = [...document.querySelectorAll("[data-panel]")].filter(link => demo
-  ? ["overview", "meetings", "ask"].includes(link.dataset.panel) : link.dataset.panel !== "ask");
+  ? ["overview", "meetings", "integrations", "ask"].includes(link.dataset.panel) : link.dataset.panel !== "ask");
 const requestedDemo = new URLSearchParams(location.search).get("run");
 let demoId = requestedDemo;
 const providerNames = new Map([["sarvam", "Sarvam"], ["openai", "OpenAI"], ["elevenlabs", "ElevenLabs"]]);
@@ -83,6 +85,10 @@ const roomURL = id => `/?${new URLSearchParams(demo ? { room: id, demoRun: demoI
 const library = meetingLibrary({ request, workspacePath, run, notify, openMeetings, roomURL });
 const dashboard = workspaceDashboard({ request, workspacePath, run, notify, openRecord: library.openRecord, demo });
 const questions = demo ? workspaceQuestions({ demoId: () => demoId, openRecord: library.openRecord }) : null;
+if (demo) {
+  byId("integrations-title").nextElementSibling.textContent = "Sabha AI can look up and create tickets in the integrations you leave on.";
+  byId("connector-list").nextElementSibling.textContent = "Switch one off and Sabha AI loses its tools in the meeting room. Try it, then ask for a ticket.";
+}
 
 function revealConnector(connector) {
   connectorForm.reset();
@@ -105,7 +111,13 @@ function renderConnectors() {
     const mark = document.createElement("span");
     mark.className = "connector-mark";
     mark.setAttribute("aria-hidden", "true");
-    mark.textContent = connectorMarks.get(connector.kind) ?? connector.kind.charAt(0).toUpperCase();
+    mark.dataset.kind = connector.kind;
+    row.dataset.enabled = String(connector.enabled);
+    if (brandKinds.has(connector.kind)) {
+      mark.append(brandGlyph(connector.kind));
+    } else {
+      mark.textContent = connectorMarks.get(connector.kind) ?? connector.kind.charAt(0).toUpperCase();
+    }
     const detail = document.createElement("div");
     const label = document.createElement("div");
     label.className = "connector-label";
@@ -164,7 +176,8 @@ function renderOverview() {
   byId("ask-workspace-name").textContent = name;
   const enabled = current.connectors.filter(connector => connector.enabled).length;
   const drafts = current.connectors.filter(connector => !connector.operator_approved).length;
-  byId("connector-summary").textContent = `${enabled} enabled · ${drafts} ${drafts === 1 ? "draft" : "drafts"}`;
+  byId("connector-summary").textContent = demo ? `${enabled} of ${current.connectors.length} on`
+    : `${enabled} enabled · ${drafts} ${drafts === 1 ? "draft" : "drafts"}`;
   byId("entra-summary").textContent = settings.entra_tenant_id ? "Entra draft saved" : "Access code";
   byId("overview-agent").textContent = providerNames.get(settings.agent_provider);
   byId("overview-transcription").textContent = providerNames.get(settings.transcription_provider);
@@ -204,7 +217,11 @@ function openMeetings() {
 async function loadWorkspace() {
   connectorForm.hidden = true;
   if (demo) {
-    await Promise.all([library.loadMeetings(), dashboard.load(), dashboard.loadTickets(), dashboard.loadPeople()]);
+    const [connectors] = await Promise.all([request("/connectors"), library.loadMeetings(), dashboard.load(),
+      dashboard.loadTickets(), dashboard.loadPeople()]);
+    current.connectors = connectors;
+    renderConnectors();
+    renderOverview();
     return;
   }
   const [overview] = await Promise.all([request(workspacePath()), library.loadWorkspace(), dashboard.load()]);
@@ -258,6 +275,7 @@ async function loadSession() {
     byId("console").hidden = false;
     showPanel();
     await questions.loadHistory();
+    initTour("admin", { mount: document.querySelector(".toolbar-actions"), auto: true });
     void questions.checkAvailability();
     return;
   }

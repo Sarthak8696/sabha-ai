@@ -51,8 +51,6 @@ def demo_voice_configuration_issue():
     if model not in ("sarvam", "openai") or stt not in ("sarvam", "openai") or tts not in keys:
         return "Check the agent, transcription, and speech provider settings in the server environment."
     missing = [key for key in dict.fromkeys(keys[provider] for provider in (model, stt, tts)) if not os.getenv(key)]
-    if tts == "elevenlabs" and not os.getenv("ELEVENLABS_VOICE_ID"):
-        missing.append("ELEVENLABS_VOICE_ID")
     if missing:
         return f"Set {' and '.join(missing)} in the server environment, then restart Sabha AI."
     return None

@@ -8,13 +8,13 @@ from pathlib import Path
 from threading import Event
 from time import monotonic, sleep
 from unittest.mock import patch
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
 
 from sabha.demo import create_demo_app
-from sabha.demo_answers import UNKNOWN_ANSWER
+from sabha.demo_answers import INSTRUCTIONS, UNKNOWN_ANSWER, answer_schema
 from sabha.storage.rooms import RoomStore
 
 
@@ -428,7 +428,7 @@ class DemoVoiceTests(unittest.TestCase):
             self.assertEqual(answer.status_code, 200, answer.text)
             self.assertIn("Checkout rollout is ready to verify", answer.json()["answer"])
             self.assertTrue(any("900 to 230" in item["body"] for item in dashboard["important_notes"]))
-            self.assertEqual(len(client.get(base + "/tickets").json()), 6)
+            self.assertEqual(len(client.get(base + "/tickets").json()), 11)
 
     def test_compare_two_tickets_using_markers_at_tool_execution(self):
         with self.client(True) as client:
@@ -466,6 +466,59 @@ class DemoVoiceTests(unittest.TestCase):
                     self.assertEqual(result.json()["answer"], UNKNOWN_ANSWER)
                     self.assertEqual(result.json()["sources"], [])
 
+    def ask(self, client, base, text="hello"):
+        return client.post(base + "/ask", json={"text": text})
+
+    def test_a_message_that_is_not_about_the_records_gets_a_written_reply(self):
+        greeting = "Hi, I'm Sabha AI. Ask me about a ticket, a blocker or who reports to whom."
+        with self.client(True) as client:
+            base = "/api/demos/" + client.post("/api/demos").json()["id"]
+            self.select = lambda context: []
+            output = {"kind": "conversation", "source_ids": [], "topic_ids": [], "answer": greeting}
+            with patch.object(self, "compose_reply", return_value={"content": json.dumps(output)}):
+                result = self.ask(client, base)
+            self.assertEqual((result.json()["answer"], result.json()["sources"]), (greeting, []))
+            self.assertEqual(client.get(result.json()["speech_url"]).content, b"fixture audio")
+
+    def test_unfetched_citations_cannot_be_used(self):
+        output = {"kind": "answer", "source_ids": ["unseen"], "topic_ids": ["unseen"], "answer": "Checkout shipped."}
+        with self.client(True) as client:
+            base = "/api/demos/" + client.post("/api/demos").json()["id"]
+            with patch.object(self, "compose_reply", return_value={"content": json.dumps(output)}):
+                result = self.ask(client, base, "How is Checkout?")
+            self.assertEqual(result.json()["answer"], UNKNOWN_ANSWER)
+            self.assertEqual(result.json()["sources"], [])
+
+    def test_a_written_reply_about_the_records_is_never_used(self):
+        claim = "There is no ticket with that name in this workspace."
+        for output in ({"selections": [], "about_records": True, "reply": claim},
+                       {"selections": [], "reply": claim}):
+            with self.subTest(output=output), self.client(True) as client:
+                base = "/api/demos/" + client.post("/api/demos").json()["id"]
+                with patch.object(self, "reply", return_value={"content": json.dumps(output)}):
+                    result = self.ask(client, base, "Who owns the Zorblax ticket?")
+                self.assertEqual((result.json()["answer"], result.json()["sources"]), (UNKNOWN_ANSWER, []))
+
+    def test_no_records_and_no_reply_is_the_unknown_answer(self):
+        with self.client(True) as client:
+            base = "/api/demos/" + client.post("/api/demos").json()["id"]
+            with patch.object(self, "reply", return_value={"content": '{"selections": [], "reply": ""}'}):
+                self.assertEqual(self.ask(client, base, "Who owns the Zorblax ticket?").json()["answer"], UNKNOWN_ANSWER)
+
+    def test_workspace_reply_schema_requires_citations_and_answer(self):
+        from sabha.demo_answers import WorkspaceReply
+        schema = WorkspaceReply.model_json_schema()
+        self.assertEqual(sorted(schema["required"]), ["answer", "kind", "source_ids", "topic_ids"])
+
+    def test_an_unreachable_model_is_reported_not_passed_off_as_a_refusal(self):
+        with self.client(True) as client:
+            base = "/api/demos/" + client.post("/api/demos").json()["id"]
+            with patch.object(self, "reply", side_effect=URLError("offline")):
+                result = self.ask(client, base, "How is Checkout?")
+            self.assertEqual(result.status_code, 502)
+            self.assertIn("Couldn’t reach the answer provider", result.json()["detail"])
+            self.assertEqual(self.ask(client, base, "How is Checkout?").status_code, 200)
+
     def test_new_meeting_blockers_reach_dashboard_followup_and_questions(self):
         self.note_titles = iter(["Receipt export rollout", "Receipt sandbox credentials"])
         with self.client(True) as client:
@@ -475,6 +528,8 @@ class DemoVoiceTests(unittest.TestCase):
             room_id = client.get(workspace).json()["room_id"]
             room = f"/api/rooms/{room_id}"
             scope = {"demoRun": demo_id}
+            people = [client.post(base + "/join", json={"name": name}).json()["participant_id"]
+                      for name in ("Sam", "Jo")]
             participants = client.get(room, params=scope).json()["participants"]
             self.assertEqual(client.post(room + "/start", params=scope, json={
                 "mode": "transcribe", "present_ids": [p["id"] for p in participants],
@@ -482,9 +537,9 @@ class DemoVoiceTests(unittest.TestCase):
             events = [str(uuid4()), str(uuid4())]
             texts = ["I can’t release the receipt export until I have sandbox credentials.",
                      "The sandbox credentials are still waiting for Security approval."]
-            for event, text, participant in zip(events, texts, participants):
+            for event, text, participant in zip(events, texts, people):
                 response = client.post(room + "/messages", params=scope, json={
-                    "event_id": event, "text": text, "participant_id": participant["id"],
+                    "event_id": event, "text": text, "participant_id": participant,
                 })
                 self.assertEqual(response.status_code, 200, response.text)
                 self.assertTrue(all(message["source"] == "chat" for message in response.json()["messages"]))

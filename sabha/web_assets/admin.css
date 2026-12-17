@@ -361,6 +361,12 @@ select {
 .connector { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; gap: 1rem; padding: 1.05rem 1.25rem; }
 .connector + .connector { border-top: 1px solid var(--border); }
 .connector-mark { display: grid; place-items: center; width: 2.55rem; height: 2.55rem; border-radius: .5rem; background: var(--selected); color: var(--accent); font-size: .82rem; font-weight: 750; }
+.ui-icon.brand { fill: currentColor; stroke: none; width: 1.5rem; height: 1.5rem; }
+.connector-mark[data-kind="jira"], .tracker-mark[data-tracker="jira"] { color: #2684ff; }
+.connector-mark[data-kind="gitlab"], .tracker-mark[data-tracker="gitlab"] { color: #fc6d26; }
+.connector[data-enabled="false"] .connector-mark { filter: grayscale(1); opacity: .6; }
+.tracker-mark { display: inline-flex; vertical-align: -.2em; margin-right: .35rem; }
+.tracker-mark .ui-icon.brand { width: 1.05rem; height: 1.05rem; }
 .library-symbol { display: grid; place-items: center; width: 1.9rem; height: 2.4rem; color: var(--accent); }
 .connector-label { display: flex; align-items: baseline; gap: .45rem .65rem; flex-wrap: wrap; }
 .connector h3, .connector p { overflow-wrap: anywhere; }
@@ -545,6 +551,6 @@ select {
   button, .button, .navigation a, .workspace-links a { transition: none; }
 }
 :root:not([data-demo]) .demo-only { display: none; }
-:root[data-demo] :is(#sign-in, #sign-out, #new-meeting, .dashboard-settings, a[href="#calendar"], a[href="#integrations"], a[href="#defaults"], a[href="#access"]) { display: none; }
+:root[data-demo] :is(#sign-in, #sign-out, #new-meeting, #new-connector, .dashboard-settings, a[href="#calendar"], a[href="#defaults"], a[href="#access"]) { display: none; }
 .demo-ticket summary { cursor: pointer; }
 .demo-ticket[open] summary { color: var(--accent); }

@@ -28,6 +28,8 @@ class Context:
     session: str
     speaker: str
     participants: tuple[str, ...] = ()
+    event_id: str | None = None
+    utterance: str = ""
 
 
 class Skill(Protocol):
@@ -60,7 +62,8 @@ class Agent:
                 raise ValueError(f"Duplicate or reserved tool: {tool.name}")
             self.tools[tool.name] = tool
 
-    def run(self, context: Context, text: str, memory: str = "", *, room_instructions: str = "", finish_speech=None) -> str:
+    def run(self, context: Context, text: str, memory: str = "", *, room_instructions: str = "", finish_speech=None,
+            system: Callable[[list[Tool]], str] | None = None) -> str:
         tool_budget = [self.max_tool_calls]
         delegated_tools = {name: tool for name, tool in self.tools.items() if tool.delegatable}
 
@@ -69,8 +72,11 @@ class Agent:
                               "You are a research subagent. Complete the assigned task and cite sources.")
 
         tools = dict(self.tools)
-        tools["delegate"] = Tool("delegate", "Delegate a self-contained research task.",
-                                 schema({"task": STRING}, "task"), delegate)
+        if delegated_tools or system is None:
+            tools["delegate"] = Tool("delegate", "Delegate a self-contained research task.",
+                                     schema({"task": STRING}, "task"), delegate)
+        if system is not None:
+            return self._loop(context, text, tools, tool_budget, system(list(tools.values())), memory, finish_speech=finish_speech)
         instructions = (
             "You are Sabha AI, a calm, matter-of-fact AI meeting teammate with a feminine persona. "
             "Sabha AI uses she/her pronouns. "
@@ -133,7 +139,7 @@ class Agent:
                     result = tool.run(context, **arguments)
                 except ToolBudgetExceeded:
                     raise
-                except (KeyError, TypeError, ValueError, RuntimeError, OSError):
+                except (KeyError, TypeError, ValueError, AttributeError, RuntimeError, OSError):
                     result = {"error": "Tool call failed. Check arguments or connector configuration."}
                 messages.append({"role": "tool", "tool_call_id": call["id"],
                                  "content": json.dumps(result, ensure_ascii=False, default=str)})

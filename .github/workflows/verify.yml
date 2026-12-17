@@ -41,7 +41,7 @@ jobs:
       - name: Test Python workflows
         run: python -m pytest -q
       - name: Test browser turn detection
-        run: node --test tests/turn-detection.test.mjs
+        run: node --test tests/*.test.mjs
 
   release:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')

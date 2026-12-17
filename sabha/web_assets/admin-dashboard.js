@@ -1,3 +1,5 @@
+import { brandGlyph, brandKinds } from "./brand-glyph.js";
+
 const byId = id => document.getElementById(id);
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
 
@@ -175,7 +177,9 @@ export function workspaceDashboard({ request, workspacePath, run, notify, openRe
     try {
       const tickets = await request(demo ? "/tickets" : `${workspacePath()}/dashboard/tickets/${encodeURIComponent(connector)}`);
       if (requestId !== ticketRequest) return;
-      status.textContent = demo ? "Fictional release tickets" : tickets.length ? `${connector} · Last 14 days` : "No Jira tickets created in the last 14 days.";
+      status.textContent = demo ? "Fictional tickets in Jira and GitLab, newest first. Ask Sabha AI in the meeting room to add one."
+        : tickets.length ? `${connector} · Last 14 days` : "No Jira tickets created in the last 14 days.";
+      if (demo) tickets.sort((a, b) => b.created_at.localeCompare(a.created_at));
       fill("recent-ticket-list", tickets, ticket => {
         const row = node("li", null, "dashboard-ticket");
         const state = node("span", ticket.status, "ticket-state");
@@ -186,7 +190,16 @@ export function workspaceDashboard({ request, workspacePath, run, notify, openRe
           detail.open = new URLSearchParams(location.search).get("ticket") === ticket.key;
           detail.append(title, node("p", ticket.description));
           const metadata = node("div", null, "ticket-metadata");
-          metadata.append(state, node("span", ticket.owner, "panel-note"));
+          const where = node("span", null, "panel-note");
+          if (brandKinds.has(ticket.tracker)) {
+            const mark = node("span", null, "tracker-mark");
+            mark.dataset.tracker = ticket.tracker;
+            mark.append(brandGlyph(ticket.tracker));
+            where.append(mark);
+          }
+          where.append(`${ticket.tracker === "gitlab" ? "GitLab" : "Jira"} · ${ticket.project} · ${ticket.owner}`);
+          metadata.append(state, where);
+          if (ticket.reporter) detail.append(node("p", `Opened by ${ticket.reporter} in the meeting room.`, "panel-note"));
           row.append(detail, metadata);
           if (detail.open && focusTicket) requestAnimationFrame(() => title.focus());
           return row;

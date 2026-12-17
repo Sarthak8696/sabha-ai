@@ -14,6 +14,7 @@ flowchart TB
         DashboardUI["admin-dashboard.js · live overview, blockers, notes, and ticket views"]
         DemoVoiceUI["admin-ask.js and demo-voice.js · full-screen conversation and speech activity"]
         Brand["brand.css and icons.svg · workspace palette, typography, waveform, and icons"]
+        Tour["tour.js and tour-flow.mjs · guided tour with session progress"]
         DemoPalette["demo-theme.css · charcoal and violet meeting palette"]
         Appearance["Theme and sidebar preferences · localStorage"]
         Capture["AudioWorklet · PCM frames"]
@@ -25,6 +26,7 @@ flowchart TB
         Portal --- Appearance
         Portal --> DashboardUI
         UI --- Brand --- Portal
+        UI --- Tour --- Portal
         UI -.->|Demo meeting| DemoPalette
     end
 
@@ -37,7 +39,12 @@ flowchart TB
         DemoAnswers["demo_answers.py · workspace lookup tools and cited model replies"]
         ReportingGraph["organization.py · per-workspace reporting graph in memory"]
         DemoRecords["storage/demo_records.py · workspace tickets, roster, and reporting lines"]
-        Meeting["meeting.py · meeting modes, timed events, and turn processing"]
+        Meeting["meeting.py · meeting modes, room events, and turn processing"]
+        Prompts["prompts.py · Sabha AI's goal and rules, with the tool list generated from the registered tools"]
+        Teammates["teammates.py · simulated teammates answer from their own records"]
+        DemoTrackers["connectors/demo_trackers.py · Jira and GitLab tools for the demo workspace"]
+        TicketBook["storage/tickets.py · retry-safe ticket creation"]
+        Budget["demo_budget.py · per-run and daily provider units"]
         Worker["followups.py · extraction and due review worker"]
         Dependencies["dependency_followups.py · workspace graph and resolution publisher"]
         Extract["blocker_extraction.py · semantic findings and source validation"]
@@ -70,6 +77,10 @@ flowchart TB
         DemoWorkspace --> DemoRecords
         Meeting --> Chat
         Meeting --> Agent
+        Meeting --> Prompts
+        Meeting --> Teammates --> Chat
+        Meeting --> DemoTrackers --> TicketBook
+        Demo --> Budget
         CLI --> Agent
         CLI --> Speech
         CLI --> Registry
@@ -101,6 +112,8 @@ flowchart TB
     Worker --> Dependencies
     Dependencies -->|"Evidence-linked deliveries"| Rooms
     Demo -->|"Same room repository and markers"| DemoRooms
+    TicketBook -->|"Tickets, requests and source excerpts"| DemoRooms
+    Budget -->|"Run unit counts"| DemoRooms
     DashboardUI <-->|"Dashboard, tickets, reporting lines, blocker links and resolution markers"| DemoWorkspace
     DemoWorkspace --> DemoRooms
     DemoRecords --> DemoRooms
@@ -120,7 +133,9 @@ flowchart TB
     Chat --> LLM["Sarvam chat · OpenAI override"]
     Speech --> STT["Saaras transcription · OpenAI override"]
     Speech --> TTS["Sarvam Bulbul, OpenAI speech, or ElevenLabs"]
+    Teammates -.->|"Optional teammate voices"| Speech
     Registry --> Ext["Jira Cloud, Brave, or MCP servers"]
+    Registry --> DemoTrackers
 
     classDef execution fill:#dcf3e9,stroke:#256253,color:#12251f
     classDef persistence fill:#e9effc,stroke:#4b61a3,color:#14213e
@@ -133,14 +148,18 @@ flowchart TB
 | [Browser assets](../sabha/web_assets/) | The admin home shows blockers, notes, dependencies, recent Jira tickets, and up to three meeting records. A dashboard source link opens the meeting record and focuses the linked transcript entry. The workspace uses blue with gold primary actions. The demo meeting room adds charcoal surfaces and violet controls through `demo-theme.css`. The workspace and room share typography, the waveform mark, and a same-origin SVG sprite. The admin stores appearance and sidebar preferences in localStorage. Browser assets use ETag revalidation. |
 | [FastAPI entry point](../sabha/web.py) | HTTP request validation, temporary audio files, provider configuration, and response streaming. Uvicorn runs the app. |
 | [Admin API](../sabha/admin.py) | Issues secure cookies from operator-provisioned access codes, checks owner/admin membership, validates drafts, and edits tenant settings through the control plane. |
-| [Meeting workflow](../sabha/meeting.py) | Meeting startup, roster selection, silence events, intent classification, tool selection, and committing each room turn. It has no FastAPI dependency. |
+| [Meeting workflow](../sabha/meeting.py) | Meeting startup, roster selection, silence events, room events, and committing each room turn. Every facilitated turn runs one model loop with the room's skills. Whether to speak is the model's decision. The reserved reply `[silent]` posts nothing, and the marker is removed if a model adds it after real text. It has no FastAPI dependency. |
 | [Blocker follow-ups](../sabha/followups.py) | An opt-in server worker extracts blocker changes from finalized participant turns, reviews open blockers when due, and records in-app follow-ups. Model output needs an exact transcript excerpt and can resolve only known local blocker IDs. |
 | [Dependency publication](../sabha/storage/dependency_followups.py) | Observes workspace blocker graph resolution, rechecks all current prerequisites and targets under room locks, and records one evidence-linked update per downstream blocker. |
 | [Workspace demo](../sabha/demo.py) | Loads the shared dashboard into an isolated workspace. It mounts the live meeting routes with run-scoped access and runs the dependency publisher. New transcript-backed blockers can enter the graph and the Q&A alongside seeded records. |
 | [Workspace answers](../sabha/demo_answers.py) | Runs read-only workspace tools through the shared agent loop, then uses the configured model to compose a cited reply from current records. |
 | [Demo chats](../sabha/storage/demo_chats.py) | Stores browser-scoped threads, ordered questions, citations, and links to stored replies in the demo database. |
 | [Agent runtime](../sabha/agent.py) | The model contract, tool schemas, dispatch, result feedback, shared tool budget, and optional delegation. |
-| [Skills](../sabha/skills/) | Python classes that expose tools. Standup owns turn order. Meeting notes and the scratchpad own different kinds of saved context. |
+| [Skills](../sabha/skills/) | Python classes that expose tools. Standup owns turn order. Meeting notes and the scratchpad own different kinds of saved context. Floor lets Sabha AI invite a simulated teammate to answer a direct question. |
+| [Prompts](../sabha/prompts.py) | Sabha AI's goal, voice, rules for when to speak, and facilitation rules. The tool list in the system prompt is generated from the tools registered for the turn, so the prompt cannot describe a tool that is not there. A facts section reports the meeting mode, who is present, and the standup state. |
+| [Teammates](../sabha/teammates.py) | Each simulated teammate speaks in its own model call from a persona prompt and only its own tickets and blockers. A teammate cannot call tools. |
+| [Demo trackers](../sabha/connectors/demo_trackers.py) | Jira and GitLab tools for the demo workspace: `search`, `issue`, and `create_issue`. They write through [the ticket book](../sabha/storage/tickets.py), which makes creation retry-safe and capped per run. Switching a connector off in the workspace removes its tools from the next turn. |
+| [Run budget](../sabha/demo_budget.py) | Counts model and speech work per run in units and stops a run that passes its limit while leaving the dashboard available. The deployment-wide daily limit still applies. |
 | [Providers](../sabha/providers/) | Chat and audio HTTP calls. Chat adapters share a Chat Completions request format. The application holds provider keys server-side. |
 | [Connectors](../sabha/connectors/) | Build and register external tools for the CLI. Each connector can be enabled independently. |
 | [Storage](../sabha/storage/) | SQLite and Postgres repositories. The two room backends share the same repository interface. |
@@ -151,10 +170,10 @@ flowchart TB
 
 | Room mode | What starts it | Who has the floor |
 |---|---|---|
-| Facilitator | A successful **Join with mic** or **Start meeting** submits the selected present participant IDs. The server starts the standup and saves an opening that names the first speaker. | Sabha AI hands off using the roster. If a participant stays quiet, it calls the next pending person. It continues until all present participants have given an update or someone ends the round. |
+| Facilitator | A successful **Join with mic** or **Start meeting** submits the selected present participant IDs. The server starts the standup, then shows the model a `meeting_started` room event so Sabha AI writes the opening in her own words. | Sabha AI hands off using the roster. If a participant stays quiet, a `quiet_timeout` event lets her call the next pending person. It continues until all present participants have given an update or someone ends the round. A direct request in the middle of the round is answered without ending it. |
 | Transcribe | The same start action saves the room mode, without creating a standup or opening reply. | A human leads. Sabha AI stores finalized utterances and can save clear blockers, decisions, and actions through the note tool. It suppresses public replies and playback. |
 
-The demo roster contains two selectable roles and attendance is set manually before kickoff. The backend uses those IDs for validation and turn order. There is no participant discovery, shared-mic attribution, or synchronized multi-user room yet. The selected mode is fixed after start. Use a new room for a different mode. Rooms created before mode selection can still use the reactive, spoken or typed standup command.
+The demo room holds four simulated teammates, Maya, Priya, Lee and Aarav, and the visitor, who joins by name. Outside the demo the roster contains two selectable roles. Attendance is set manually before kickoff. The backend uses those IDs for validation and turn order. There is no participant discovery, shared-mic attribution, or synchronized multi-user room yet. The selected mode is fixed after start. Use a new room for a different mode. Rooms created before mode selection can still use the reactive, spoken or typed standup command.
 
 The browser's **Leave** action stops the local microphone, playback, and quiet timer, and discards audio turns that have yet to be sent. The transcript stays in the room. An in-flight request can still complete. Reopen the room from its address to read the same transcript and follow-ups.
 
@@ -223,6 +242,8 @@ sequenceDiagram
                 M->>D: Stage assistant message when there is a reply
                 Note over M,D: A saved note from the current speaker keeps their update open
             end
+            A-->>M: Final reply
+            M->>D: Stage assistant message unless the reply is silent
         end
         M->>D: Commit the turn and its skill effects
     end
@@ -252,13 +273,13 @@ sequenceDiagram
 | Stage | Default today | How it is configured |
 |---|---|---|
 | Browser turn detection | Smart Turn v3.2 on the room server, with a local silence fallback | `SABHA_SMART_TURN_MODEL` selects a local ONNX file. Otherwise the server caches the pinned model checkpoint from Hugging Face. |
-| Speech-to-text | Sarvam `saaras:v4` with language detection | `SARVAM_STT_MODEL` and `SARVAM_STT_LANGUAGE` override the defaults. Use `SABHA_STT_PROVIDER=openai` in the browser or `--stt openai` in the CLI for `gpt-4o-mini-transcribe`. |
-| Intent and agent loop | Sarvam `sarvam-105b-conversations` | `SABHA_AGENT_PROVIDER=openai` selects OpenAI in the browser. `OPENAI_MODEL` and `SARVAM_MODEL` select the model. The CLI uses `--agent-provider` and `--agent-model`. |
-| Text-to-speech | Sarvam `bulbul:v4-flash`, Zarina's feminine `zarina_en_conversation` persona, Indian English, pace `1.0`, temperature `0.6` | `SARVAM_API_KEY`, optional `SARVAM_SPEAKER`, `SARVAM_LANGUAGE`, `SARVAM_TTS_PACE` (0.5–2), and `SARVAM_TTS_TEMPERATURE` (0.01–1). The CLI and browser use the same env configuration. Use `SABHA_TTS_PROVIDER=openai` for OpenAI `gpt-4o-mini-tts` or `elevenlabs` for ElevenLabs. ElevenLabs takes `ELEVENLABS_API_KEY`, `ELEVENLABS_VOICE_ID`, and an optional `ELEVENLABS_MODEL` (Flash v2.5 by default). |
+| Speech-to-text | Sarvam `saaras:v4` with language detection | `SARVAM_STT_MODEL` and `SARVAM_STT_LANGUAGE` override the defaults. Use `SABHA_STT_PROVIDER=openai` in the browser or `--stt openai` in the CLI for `gpt-4o-mini-transcribe`. That model is given a short hint naming Sabha AI and repeats it for a silent or noisy clip, so the adapter removes the hint from the result and the room rejects an empty transcript as no speech. |
+| Agent loop | Sarvam `sarvam-105b-conversations` | `SABHA_AGENT_PROVIDER=openai` selects OpenAI in the browser. `OPENAI_MODEL` and `SARVAM_MODEL` select the model. The CLI uses `--agent-provider` and `--agent-model`. |
+| Text-to-speech | Sarvam `bulbul:v4-flash`, Zarina's feminine `zarina_en_conversation` persona, Indian English, pace `1.0`, temperature `0.6` | `SARVAM_API_KEY`, optional `SARVAM_SPEAKER`, `SARVAM_LANGUAGE`, `SARVAM_TTS_PACE` (0.5–2), and `SARVAM_TTS_TEMPERATURE` (0.01–1). The CLI and browser use the same env configuration. Use `SABHA_TTS_PROVIDER=openai` for OpenAI `gpt-4o-mini-tts` or `elevenlabs` for ElevenLabs. ElevenLabs takes `ELEVENLABS_API_KEY`, an optional `ELEVENLABS_VOICE_ID` (a premade voice by default), an optional `ELEVENLABS_MODEL` (Flash v2.5 by default), and an optional `ELEVENLABS_TEAMMATE_VOICE_IDS` such as `maya=VOICE_ID,priya=VOICE_ID`. A teammate with no mapped voice stays text only. |
 
 **Where latency comes from.** The browser waits for a short pause and a Smart Turn decision, then uploads and transcribes. The expected facilitator speaker's routine update can be routed and extracted in one structured chat request. The application checks any blocker excerpt against the utterance, applies the existing Standup skill, and writes the handoff immediately. Addressed requests still run through the tool loop. The room agent may request a structured spoken reply once that work is complete. Synthesis overlaps model generation for read-only requests. Confirmations for changes to the room use audio after commit. Ambient blocker extraction runs separately when enabled.
 
-Voice rehearsal measures successful transcription, intent classification, tools and reply, and total meeting processing through the audio response's `Server-Timing` header. The speech response reports time until upstream TTS headers. With the `voiceTiming=1` query parameter, the browser logs the last voiced frame to playback start, intermediate intervals, and turn outcome. The start event is a browser measurement. Physical output and echo still need testing on speakers and headphones. The trace contains event IDs and timing metadata and stays in the browser console.
+Voice rehearsal measures successful transcription, tools and reply, and total meeting processing through the audio response's `Server-Timing` header. The speech response reports time until upstream TTS headers. With the `voiceTiming=1` query parameter, the browser logs the last voiced frame to playback start, intermediate intervals, and turn outcome. The start event is a browser measurement. Physical output and echo still need testing on speakers and headphones. The trace contains event IDs and timing metadata and stays in the browser console.
 
 **The facilitator's silence timer is separate from speech detection.** After kickoff, the browser waits five seconds while the mic is enabled and nobody is speaking. It also waits for pending turns and assistant playback to finish. Speech onset cancels the timer. The browser sends the latest transcript position with its silence event so the server can reject a stale or duplicate event. The standup skill normally defers the current speaker and calls on the next pending participant. When an addressed request saves a note for the current speaker, the same transaction marks their update as still due and returns a short confirmation. Browser and server both hold the floor through silence. A completed update or an ended standup releases the hold. The hold is stored in the existing standup state.
 
@@ -396,27 +417,58 @@ flowchart LR
     Demo <-->|Transcription, tool calls, reply composition, speech| Sarvam[Sarvam API]
 ```
 
+### Teammates, actions, and the run budget in the demo
+
+```mermaid
+sequenceDiagram
+    participant B as Browser room
+    participant W as FastAPI
+    participant M as Meeting workflow
+    participant T as Teammate model call
+    participant A as Sabha AI agent loop
+    participant J as Jira or GitLab demo tool
+    participant D as Room and workspace database
+    B->>W: Join by name, then start the meeting
+    W->>M: meeting_started room event
+    M->>A: Run the loop with the room's tools
+    A-->>B: Opening, with the floor now held by the first teammate
+    B->>W: POST teammate turn after a short pause and any speech
+    W->>M: Check the teammate holds the floor
+    M->>D: Read the persona's own tickets and blockers
+    M->>T: Persona prompt, no tools
+    T-->>M: The teammate's line
+    M->>D: Record the line as source teammate
+    M->>A: React to the line
+    B->>W: Visitor asks Sabha AI to create a ticket
+    W->>M: Reserve run and daily units, then process the turn
+    M->>A: Run the loop with the Jira and GitLab tools
+    A->>J: create_issue with project, title, owner and the request's event ID
+    J->>D: Insert once per request ID and record an action
+    J-->>A: Key, project, owner, status and link
+    A-->>B: Reply and action card from the stored action
+```
+
+**Simulated teammates** are four people from the workspace roster. Each holds a persona prompt built from only its own tickets and blockers. A teammate speaks when it holds the floor: during a standup when it is next in the round, or when Sabha AI invites it with `give_floor` after someone asks it a question. The browser asks for the turn, and the server checks again under the room lock, so two tabs cannot make one teammate speak twice. A teammate's line cannot make Sabha AI create a ticket, and a person cannot post as a teammate.
+
+**Actions are real tool calls.** Jira and GitLab are registered per workspace and can be switched on and off in Integrations. `create_issue` validates the project and assignee, stores the ticket with a request ID derived from the room event so a retry returns the same ticket, keeps the source excerpt, and is capped per run. The action card in the transcript is drawn from the stored action, and the Tickets view reads the same rows.
+
+**Run budget.** Starting a meeting costs one unit, a teammate turn one, a typed message one, a spoken message two, a quiet-timeout event one, and each playback one. A run stops at `SABHA_DEMO_RUN_UNIT_LIMIT` units (80 by default) and refuses with a message that the dashboard stays available. The same units also count against the deployment-wide daily limit. Both reservations happen in one transaction, so a refusal changes neither count.
+
 ### Reporting relationships in the demo
 
 The demo persists its ticket catalog and roster alongside meeting records in SQLite. It initializes each demo run once, including older runs on first access. A ticket's `owner_id` references a person in the same run. The **People** view reads that roster and can explicitly change a person's manager. The update runs in one transaction, rejects cycles, and affects only the current run.
 
 The workspace tools build an in-memory `ReportingGraph` from the latest stored roster. They traverse recorded links for managers, direct reports, management chains, or colleagues with the same manager. The model answers from the relationships returned by the tool and cites relevant roster records. The private product's employee directory and automatic reporting-line ingestion remain planned. [Persistence](../sabha/storage/demo_records.py) · [Graph](../sabha/organization.py) · [Workspace tools](../sabha/demo_answers.py)
 
-## 3. Intent, tools, and standup state
+## 3. The agent, its tools, and standup state
 
-**Classification is separate from execution.** The model sees the latest utterance, the last six transcript entries, whether a standup is active, and who is up next. It also gets a signal when the current participant is speaking immediately after an assistant reply to their previous turn. It returns one label. Both **Sabha** and **Sabha AI** are accepted when someone addresses the assistant. The next request after an acknowledgement can omit the name. The prompt distinguishes a direct address from a quote or incidental mention. The routing code uses the returned label rather than matching the user's words against trigger phrases.
+**The prompt explains the job and lists the tools.** [`prompts.py`](../sabha/prompts.py) describes Sabha AI as a scrum master and meeting assistant: she runs standups, asks each present person for an update, keeps notes, and acts when someone asks. Her sections cover how she speaks, when to speak or stay silent, the standup rules, and how to act with tools. The sections that mention `give_floor` or `standup_update` appear only when those tools are registered. A "Tools available right now" list is generated from the registered tools, and a facts section reports the mode, who is present, and the standup state. Both **Sabha** and **Sabha AI** are accepted when someone addresses her. The model decides from the conversation whether a line is meant for her. There is no separate classifier and no trigger-phrase matching.
 
-| Intent label | What the browser runs |
-|---|---|
-| `listen` or an unrecognized label | Save the utterance and return the room. |
-| `addressed` | Run the agent with public note and private scratchpad tools. |
-| `start_standup` | Add `standup_start` to those tools. |
-| `standup_update` | Add `standup_update`. The tool independently checks that the speaker is the participant due to speak. |
-| `end_standup` | Add `standup_end`. |
+**Room events.** Starting a meeting and a quiet participant are not utterances, so the server describes them to the model as events: `meeting_started`, and `quiet_timeout` with who did not answer and who is next. The model writes the opening and the handoff. The server still applies the state change itself, so a failed model call rolls the whole step back.
 
-**Agent loop.** The agent receives the actual turn with the roster, standup state, and up to 16 preceding transcript entries. It exposes named tools and JSON argument schemas to the model. For each tool call, Python parses the arguments, resolves the registered callable, and sends back a result tied to the original tool call ID. Expected argument or adapter errors return an error result so the model can respond or recover. The loop completes on a model reply with no tool calls. It aborts if the shared budget of 24 tool calls is exceeded. The model decides the wording of the final response. Routine confirmations and handoffs are prompted to be brief.
+**Agent loop.** The agent receives the actual turn with the roster, standup state, and up to 16 preceding transcript entries. It exposes named tools and JSON argument schemas to the model. For each tool call, Python parses the arguments, resolves the registered callable, and sends back a result tied to the original tool call ID. Expected argument or adapter errors return an error result so the model can respond or recover. The loop completes on a model reply with no tool calls. A tool that fails on an argument the model got wrong, such as a null where text was expected, returns an error result the model can recover from. It aborts if the shared budget of 24 tool calls is exceeded. The model decides the wording of the final response, and a reply of `[silent]` records nothing. Tracker tools run inside the room's write transaction and reuse its connection.
 
-**Delegation.** The shared agent exposes a `delegate` tool that runs the same model in a separate research conversation with only tools marked `delegatable`. Delegation shares the parent tool budget. Browser room tools are not delegatable, and the browser currently has no registered external connectors. In the CLI, enabled Brave and Jira tools can be delegated. MCP tools are not delegated by default.
+**Delegation.** The shared agent exposes a `delegate` tool that runs the same model in a separate research conversation with only tools marked `delegatable`. With a prompt builder and nothing delegatable, the tool is not offered. Delegation shares the parent tool budget. Browser room tools and the demo tracker tools are not delegatable. In the CLI, enabled Brave and Jira tools can be delegated. MCP tools are not delegated by default.
 
 ```mermaid
 stateDiagram-v2
@@ -540,7 +592,7 @@ Transcribe mode isolates note extraction in a savepoint. A provider timeout or e
 
 ## 5. CLI memory and connector control plane
 
-**CLI runtime.** `python -m sabha` treats its supplied text or fixed-length Mac recording as a direct request. It calls the shared agent without the browser's room classifier, passes a named session, and supplies the standup skill and any configured custom CLI skills. It stores standup state in `product.sqlite3` and compacted context in `agent.sqlite3`. The browser has its own room database and does not read either of these files.
+**CLI runtime.** `python -m sabha` treats its supplied text or fixed-length Mac recording as a direct request. It calls the shared agent without the browser's room events and meeting prompt, passes a named session, and supplies the standup skill and any configured custom CLI skills. It stores standup state in `product.sqlite3` and compacted context in `agent.sqlite3`. The browser has its own room database and does not read either of these files.
 
 **CLI memory compaction.** An archived turn is the speaker's input and the assistant's reply. When there are 16 raw turns beyond the most recent checkpoint, the CLI summarizes the oldest eight. It keeps up to four batch summaries and folds older summaries into a rolling one. The next prompt combines the rollup, remaining batch summaries, recent raw turns, and any pinned facts. The raw archive is retained. The browser currently gives its model recent transcript entries and scratchpad tools, without this compaction path.
 

@@ -2,6 +2,19 @@
 
 Sabha AI follows a blocker after the meeting. When its tracked dependencies clear, it asks the affected speaker if work can resume and shows the meeting excerpt and resolution that prompted it.
 
+## Take the guided tour
+
+The first visit to the dashboard starts a tour. It highlights what to click next, explains each part, and moves on by itself when you do the thing it asks. Select **Tour** to start it again or the close button to leave it.
+
+1. Read what the team is stuck on, then open **Integrations**. Jira and GitLab are connected. Switch one off and Sabha AI loses its tools in the meeting.
+2. Open **Ask Sabha AI** and ask what is blocking the Checkout rollout. The answer cites the records it used.
+3. Open the demo room and join with a name. Four simulated teammates, Maya, Priya, Lee and Aarav, are there. They are marked, they speak from their own tickets, and they cannot act on anything.
+4. Start the meeting. Sabha AI opens it in her own words and asks each person for an update. Give yours when it is your turn.
+5. Ask her to do something: "Sabha, create a ticket for the flaky checkout test and assign it to Lee." She picks Jira or GitLab, calls its tool, creates the ticket straight away, and posts a card with its key, project, assignee and status. The card also appears under **Actions**.
+6. Go back to the workspace. The ticket is at the top of **Tickets**, and the same records answer Ask Sabha AI.
+
+Her wording changes from run to run because the model writes it. Questions in the middle of the standup are answered without ending the round. If you switch Jira off first, she says she cannot create it there and offers GitLab.
+
 ## The first 60 seconds
 
 | Time | What you do | What it proves |

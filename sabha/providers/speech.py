@@ -3,6 +3,7 @@
 import json
 import mimetypes
 import os
+import re
 import subprocess
 import wave
 from functools import partial
@@ -16,6 +17,15 @@ from uuid import uuid4
 SARVAM_DEFAULT_SPEAKER = "zarina_en_conversation"
 MAX_AUDIO_BYTES = 4 * 1024 * 1024
 TRANSCRIPTION_PROMPT = "The meeting assistant is called Sabha AI, and participants often call it Sabha."
+
+
+def without_prompt_echo(text, prompt):
+    """Drop the transcription hint when the model repeats it, as it does for silence and noise."""
+    words = prompt.split()
+    if not words:
+        return text
+    echo = re.compile(r"\s*" + r"\s+".join(re.escape(word) for word in words) + r"\s*", re.IGNORECASE)
+    return echo.sub(" ", text).strip()
 
 
 def multipart_audio(url, headers, fields, recording):
@@ -153,7 +163,7 @@ class OpenAIVoice:
             fields["prompt"] = prompt
         request = multipart_audio("https://api.openai.com/v1/audio/transcriptions", self.authorization, fields, recording)
         with urlopen(request, timeout=30) as response:
-            return json.load(response)["text"].strip()
+            return without_prompt_echo(json.load(response)["text"].strip(), prompt)
 
     def open_audio(self, text: str):
         request = Request("https://api.openai.com/v1/audio/speech", data=json.dumps({

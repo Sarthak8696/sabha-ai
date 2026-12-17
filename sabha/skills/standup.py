@@ -3,6 +3,10 @@
 from sabha.agent import STRING, Tool, schema
 
 
+def normalize(text):
+    return " ".join(text.casefold().split()).strip(" .!?,")
+
+
 class Standup:
     def __init__(self, store, *, event_id=None):
         self.store = store
@@ -35,9 +39,14 @@ class Standup:
         return self.store.change_standup(context.session, change)
 
     def update(self, context, update, blocker=""):
-        blocker = blocker.strip()
+        blocker = (blocker or "").strip()  # models send null for "no blocker"
         if blocker.lower().rstrip(".! ") in {"no blockers", "no blocker", "none", "n/a"}:
             blocker = ""
+        ignored = None
+        if blocker and context.utterance and normalize(blocker) not in normalize(context.utterance):
+            blocker, ignored = "", "The blocker was not a quote from the speaker's latest message, so it was not saved."
+        elif blocker and normalize(blocker) in map(normalize, self.store.open_blocker_titles()):
+            blocker, ignored = "", "That blocker is already open in this workspace, so it was not saved again."
 
         def change(state):
             if not state or not state["active"]:
@@ -55,9 +64,11 @@ class Standup:
                 entry["blocker_event_id"] = self.event_id
             state["updates"].append(entry)
             state["active"] = bool(state["remaining"])
-            if state["active"]:
-                return state, {"current_speaker": state["remaining"][0]}
-            return state, {"complete": True, "updates": state["updates"]}
+            result = ({"current_speaker": state["remaining"][0]} if state["active"]
+                      else {"complete": True, "updates": state["updates"]})
+            if ignored:
+                result["blocker_ignored"] = ignored
+            return state, result
         return self.store.change_standup(context.session, change)
 
     def hold_for_update(self, context):

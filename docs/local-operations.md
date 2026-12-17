@@ -18,7 +18,7 @@ Spoken turns submit automatically. After a short pause, Smart Turn scores the en
 
 You can call the assistant **Sabha** or **Sabha AI**. Say its name and then make a request, or ask it to take a note in one turn. Saved notes and blockers appear beside the transcript, including outside standups.
 
-The browser sends each completed turn to the agent with recent conversation and standup state. The model decides whether to reply, use a skill, or stay quiet. Sabha AI can also read and update an internal scratchpad. Scratchpad entries persist in the room database and are excluded from the transcript and notes panel.
+The browser sends each completed turn to the agent with recent conversation, the meeting facts, and the tools for that room. The model decides whether to reply, use a skill, or stay quiet (it answers `[silent]`). Sabha AI can also read and update an internal scratchpad. Scratchpad entries persist in the room database and are excluded from the transcript and notes panel.
 
 SQLite is the default and needs no database setup. The room stores speaker-attributed transcript entries and standup state in `.sabha/rooms.sqlite3`. Set `SABHA_DATA_DIR` to change the directory. For Postgres, install `psycopg[binary]` and set `SABHA_ROOMS_DSN`. The app creates room tables in the `sabha_rooms` schema on startup. For a clean demo you can pick either database at the start. There is no data transfer between them yet.
 
@@ -28,9 +28,41 @@ Set `SARVAM_API_KEY` in the shell that starts Uvicorn. The room defaults to Sarv
 | --- | --- | --- |
 | Agent loop | `sarvam-105b-conversations`, configurable with `SARVAM_MODEL` | `SABHA_AGENT_PROVIDER=openai`, `OPENAI_API_KEY`, and optional `OPENAI_MODEL` |
 | Transcription | `saaras:v4` with language detection and original-language output. Override with `SARVAM_STT_MODEL` and `SARVAM_STT_LANGUAGE`. | `SABHA_STT_PROVIDER=openai` and `OPENAI_API_KEY` |
-| Spoken replies | Bulbul v4 Flash with Zarina's feminine, conversational Indian English voice, `zarina_en_conversation`. Choose the persona, language, pace, and temperature with `SARVAM_SPEAKER`, `SARVAM_LANGUAGE`, `SARVAM_TTS_PACE`, and `SARVAM_TTS_TEMPERATURE`. | `SABHA_TTS_PROVIDER=openai` or `elevenlabs`. ElevenLabs requires `ELEVENLABS_API_KEY` and `ELEVENLABS_VOICE_ID` and accepts `ELEVENLABS_MODEL`. |
+| Spoken replies | Bulbul v4 Flash with Zarina's feminine, conversational Indian English voice, `zarina_en_conversation`. Choose the persona, language, pace, and temperature with `SARVAM_SPEAKER`, `SARVAM_LANGUAGE`, `SARVAM_TTS_PACE`, and `SARVAM_TTS_TEMPERATURE`. | `SABHA_TTS_PROVIDER=openai` or `elevenlabs`. ElevenLabs requires `ELEVENLABS_API_KEY`. `ELEVENLABS_VOICE_ID` is optional and defaults to a premade voice, and `ELEVENLABS_MODEL` is optional. |
 
 Click **Spoken replies on** to switch to chat only or **Play last reply** to hear one reply. The room starts playback as MP3 chunks arrive in supported browsers and uses full-clip playback elsewhere. The mic stays active during replies so you can start speaking to cut in. **Stop reply** also stops output. The stage shows any provider or playback errors.
+
+### Run the workspace demo with a full meeting
+
+The demo app (`sabha.demo:app`) adds four simulated teammates, a join form, Jira and GitLab tools, and a guided tour. Put your keys in a `.env` file that Git ignores, then load it into the shell that starts Uvicorn. The app does not read `.env` itself.
+
+```sh
+cat > .env <<'ENVFILE'
+OPENAI_API_KEY=...
+OPENAI_MODEL=gpt-4.1
+ELEVENLABS_API_KEY=...
+SABHA_AGENT_PROVIDER=openai
+SABHA_STT_PROVIDER=openai
+SABHA_TTS_PROVIDER=elevenlabs
+SABHA_DEMO_VOICE=1
+ENVFILE
+set -a; source .env; set +a
+python3 -m uvicorn sabha.demo:app --host 127.0.0.1 --port 8001
+```
+
+Open `http://127.0.0.1:8001`. The first visit starts the tour. Select **Tour** to start it again.
+
+`OPENAI_MODEL` defaults to `gpt-4.1-mini`. In rehearsal that model sometimes wrote a tool name into its spoken line, so the demo example uses `gpt-4.1`.
+
+| Variable | What it does |
+| --- | --- |
+| `SABHA_DEMO_VOICE=1` | Turns on model-backed chat, the microphone, and speech for the demo room and Ask Sabha AI. Without it the dashboard stays browsable and the room asks you to enable it. |
+| `SABHA_DEMO_RUN_UNIT_LIMIT` | Provider units one run may use before the room stops. The default is 80. A message costs 1, a microphone turn 2, a teammate turn 1, starting the meeting 1, and each playback 1. The dashboard stays available. |
+| `SABHA_DEMO_TICKET_LIMIT` | Tickets one run may create. The default is 10. |
+| `SABHA_DEMO_VOICE_DAILY_LIMIT` | Optional deployment-wide cap on the same units. |
+| `ELEVENLABS_TEAMMATE_VOICE_IDS` | Optional voices for simulated teammates, such as `maya=VOICE_ID,priya=VOICE_ID`. A teammate without a voice stays text only. The free plan only allows premade voices. |
+
+Only Sabha AI speaks by default. Rotate any key that has appeared in a chat, a log, or a shared screen.
 
 ### Audition the room voice
 

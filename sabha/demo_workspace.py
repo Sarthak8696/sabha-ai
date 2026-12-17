@@ -1,12 +1,13 @@
 """Fictional workspace records and admin endpoints for the competition demo."""
 
 from collections import defaultdict
+from urllib.parse import quote
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
-from sabha.admin import BlockerDependency, DashboardMarker, WorkspaceSettings
+from sabha.admin import BlockerDependency, DashboardMarker, EnableConnector, Identifier, WorkspaceSettings
 from sabha.storage.dashboard import DashboardItemNotFound, DependencyCycle, PendingDependencies, WorkspaceDashboard
 from sabha.storage.demo_records import DemoRecords, PersonNotFound, ReportingCycle
 
@@ -46,7 +47,7 @@ def demo_tickets(demo_id, state, ticket_records, review_room_id):
             )
         tickets.append({**ticket, "id": key, "status": status, "quote": ticket["description"],
                         "task_id": blocker["id"] if blocker else None,
-                        "url": f"/admin?run={demo_id}&ticket={key}#tickets"})
+                        "url": f"/admin?run={demo_id}&ticket={quote(key, safe='')}#tickets"})
     return tickets
 
 
@@ -68,6 +69,18 @@ def demo_workspace_routes(store, read_state, voice_config):
     def tickets(demo_id: UUID):
         state = read_state(store, str(demo_id))
         return state["tickets"]
+
+    @router.get("/connectors")
+    def connectors(demo_id: UUID):
+        read_state(store, str(demo_id))
+        with store.connect() as db:
+            return DemoRecords(store, str(demo_id)).connectors(db)
+
+    @router.put("/connectors/{name}/enabled", status_code=204)
+    def set_connector(demo_id: UUID, name: Identifier, setting: EnableConnector):
+        read_state(store, str(demo_id))
+        if not DemoRecords(store, str(demo_id)).set_connector_enabled(name, setting.enabled):
+            raise HTTPException(404, "Connector not found in this workspace.")
 
     @router.get("/people")
     def people(demo_id: UUID):

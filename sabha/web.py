@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import os
+import re
 import wave
 from collections.abc import Callable
 from contextlib import asynccontextmanager, suppress
@@ -24,8 +25,8 @@ from pydantic import BaseModel, Field
 from sabha.admin import ROOM_COOKIE, admin_routes, session_hash
 from sabha.agent import Model
 from sabha.followups import FollowupWorker, utc_now
-from sabha.meeting import (InvalidTurn, ParticipantNotFound, TurnProcessingError, handle_silence,
-                           record_turn, start_meeting)
+from sabha.meeting import (InvalidTurn, ParticipantNotFound, TeammateTurnNotOpen, TurnProcessingError,
+                           handle_silence, record_teammate_turn, record_turn, start_meeting)
 from sabha.providers.chat import OpenAIModel, SarvamModel
 from sabha.providers.speech import (MAX_AUDIO_BYTES, TRANSCRIPTION_PROMPT,
                                     ElevenLabsSpeech, OpenAIVoice, SarvamSpeech, SarvamTranscriber,
@@ -64,6 +65,10 @@ class SpeechStream(StreamingResponse):
 
 def server_timing(durations):
     return ", ".join(f"{name};dur={seconds * 1000:.1f}" for name, seconds in durations.items())
+
+
+class TeammateTurn(BaseModel):
+    event_id: UUID
 
 
 class ChatTurn(BaseModel):
@@ -109,7 +114,25 @@ def configured_transcriber(recording):
     raise HTTPException(503, "Set SABHA_STT_PROVIDER to sarvam or openai.")
 
 
-def configured_speech(text):
+# A premade ElevenLabs voice, which every account can use. Teammate voices are opt-in because
+# the free plan does not allow library voices.
+DEFAULT_ELEVENLABS_VOICE = "EXAVITQu4vr4xnSDxMaL"
+VOICE_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
+
+
+def teammate_voice_ids(environ=None):
+    """Voices for simulated teammates, from ELEVENLABS_TEAMMATE_VOICE_IDS="maya=ID,priya=ID"."""
+    environ = os.environ if environ is None else environ
+    voices = {}
+    for pair in filter(None, (part.strip() for part in environ.get("ELEVENLABS_TEAMMATE_VOICE_IDS", "").split(","))):
+        name, _, voice = (part.strip() for part in pair.partition("="))
+        if not name or not VOICE_ID.fullmatch(voice):
+            raise ValueError("Set ELEVENLABS_TEAMMATE_VOICE_IDS like maya=VOICE_ID,priya=VOICE_ID.")
+        voices[name.casefold()] = voice
+    return voices
+
+
+def configured_speech(text, voice=None):
     provider = os.getenv("SABHA_TTS_PROVIDER", "sarvam")
     if provider == "sarvam" and (key := os.getenv("SARVAM_API_KEY")):
         try:
@@ -120,9 +143,9 @@ def configured_speech(text):
     if provider == "openai" and os.getenv("OPENAI_API_KEY"):
         return OpenAIVoice(os.environ["OPENAI_API_KEY"]).open_audio(text)
     if provider == "elevenlabs":
-        key, voice = os.getenv("ELEVENLABS_API_KEY"), os.getenv("ELEVENLABS_VOICE_ID")
-        if not key or not voice:
-            raise HTTPException(503, "Set ELEVENLABS_API_KEY and ELEVENLABS_VOICE_ID for spoken replies.")
+        if not (key := os.getenv("ELEVENLABS_API_KEY")):
+            raise HTTPException(503, "Set ELEVENLABS_API_KEY for spoken replies.")
+        voice = voice or os.getenv("ELEVENLABS_VOICE_ID") or DEFAULT_ELEVENLABS_VOICE
         return ElevenLabsSpeech(key, voice, os.getenv("ELEVENLABS_MODEL", "eleven_flash_v2_5")).open_audio(text)
     if provider == "sarvam":
         raise HTTPException(503, "Set SARVAM_API_KEY for spoken replies.")
@@ -134,7 +157,8 @@ def configured_speech(text):
 def create_app(store=None, model: Callable[[], Model] = configured_model,
                transcribe=None, speech=configured_speech, score_turn=end_of_turn,
                control=None, allow_local_admin=None, *, followup_delay=None,
-               followup_poll=1, followup_clock=utc_now, demo_access=None, reserve_voice=None):
+               followup_poll=1, followup_clock=utc_now, demo_access=None, reserve_voice=None,
+               connectors=None, teammate_voices=None):
     if store is None:
         directory = Path(os.getenv("SABHA_DATA_DIR", ".sabha"))
         store = RoomStore(directory / "rooms.sqlite3", os.getenv("SABHA_ROOMS_DSN"))
@@ -142,6 +166,8 @@ def create_app(store=None, model: Callable[[], Model] = configured_model,
         control = PostgresControlPlane(dsn)
     if allow_local_admin is None:
         allow_local_admin = os.getenv("SABHA_ADMIN_LOCAL_HTTP") == "1"
+    if teammate_voices is None:
+        teammate_voices = teammate_voice_ids() if os.getenv("SABHA_TTS_PROVIDER") == "elevenlabs" else {}
     transcriber = configured_transcriber if transcribe is None else partial(transcribe_recording, transcribe)
     if followup_delay is None:
         followup_delay = float(os.getenv("SABHA_BLOCKER_FOLLOWUP_SECONDS", "0"))
@@ -194,7 +220,9 @@ def create_app(store=None, model: Callable[[], Model] = configured_model,
     scoped_room = [Depends(room_access)]
 
     def room_response(snapshot):
-        return {**snapshot, "followups_enabled": worker is not None}
+        voiced = [person["id"] for person in snapshot["participants"]
+                  if person.get("kind") == "teammate" and person["name"].casefold() in teammate_voices]
+        return {**snapshot, "followups_enabled": worker is not None, "voiced_participants": voiced}
 
     def stream_turn(room_id, participant_id, event_id, text, source, timings=None):
         timings = timings if timings is not None else {}
@@ -204,7 +232,7 @@ def create_app(store=None, model: Callable[[], Model] = configured_model,
             try:
                 snapshot = record_turn(store, model, room_id, participant_id, event_id, text, source,
                                        timings=timings, enqueue_extraction=enqueue_extraction, on_sentence=emit,
-                                       reserve_voice=reserve_voice, cancelled=cancelled)
+                                       reserve_voice=reserve_voice, cancelled=cancelled, connectors=connectors)
             except InvalidTurn as error:
                 raise HTTPException(422, str(error)) from error
             except ParticipantNotFound as error:
@@ -224,8 +252,9 @@ def create_app(store=None, model: Callable[[], Model] = configured_model,
     @app.exception_handler(ParticipantNotFound)
     @app.exception_handler(TurnProcessingError)
     async def meeting_error(_, error):
-        statuses = {InvalidTurn: 422, ParticipantNotFound: 404, TurnProcessingError: 502}
-        return JSONResponse({"detail": str(error)}, status_code=statuses[type(error)])
+        statuses = {TeammateTurnNotOpen: 409, InvalidTurn: 422, ParticipantNotFound: 404, TurnProcessingError: 502}
+        status = next(code for kind, code in statuses.items() if isinstance(error, kind))
+        return JSONResponse({"detail": str(error)}, status_code=status)
 
     @app.get("/")
     def index():
@@ -259,16 +288,22 @@ def create_app(store=None, model: Callable[[], Model] = configured_model,
         if request.headers.get("Accept") == LIVE_REPLY_TYPE:
             return stream_turn(str(room_id), str(turn.participant_id), str(turn.event_id), turn.text, "chat")
         return room_response(record_turn(store, model, str(room_id), str(turn.participant_id),
-                                         str(turn.event_id), turn.text, "chat", enqueue_extraction=enqueue_extraction))
+                                         str(turn.event_id), turn.text, "chat", enqueue_extraction=enqueue_extraction,
+                                         connectors=connectors))
+
+    @app.post("/api/rooms/{room_id}/teammates/{participant_id}/turn", dependencies=scoped_room)
+    def teammate_turn(room_id: UUID, participant_id: UUID, turn: TeammateTurn):
+        return room_response(record_teammate_turn(store, model, str(room_id), str(participant_id),
+                                                  str(turn.event_id)))
 
     @app.post("/api/rooms/{room_id}/start", dependencies=scoped_room)
     def start(room_id: UUID, request: MeetingStart):
         present_ids = list(dict.fromkeys(map(str, request.present_ids)))
-        return room_response(start_meeting(store, str(room_id), request.mode, present_ids))
+        return room_response(start_meeting(store, model, str(room_id), request.mode, present_ids))
 
     @app.post("/api/rooms/{room_id}/silence", dependencies=scoped_room)
     def silence(room_id: UUID, event: SilenceEvent):
-        return room_response(handle_silence(store, str(room_id), event.after_position))
+        return room_response(handle_silence(store, model, str(room_id), event.after_position))
 
     @app.post("/api/voice/end-of-turn")
     async def detect_end_of_turn(request: Request):
@@ -293,12 +328,16 @@ def create_app(store=None, model: Callable[[], Model] = configured_model,
     @app.get("/api/rooms/{room_id}/messages/{event_id}/speech", dependencies=scoped_room)
     def get_speech(room_id: UUID, event_id: UUID):
         with store.connect() as db:
-            text = store.room(db, str(room_id)).agent_reply(str(event_id))
-        if text is None:
+            line = store.room(db, str(room_id)).spoken_line(str(event_id))
+        if line is None:
             raise HTTPException(404, "Sabha AI reply not found in this room.")
+        voice = None
+        if line["source"] == "teammate":
+            if (voice := teammate_voices.get(line["speaker"].casefold())) is None:
+                raise HTTPException(404, f"{line['speaker']} has no voice configured.")
         try:
             started = perf_counter()
-            audio = speech(text[:3500])
+            audio = speech(line["body"][:3500], voice) if voice else speech(line["body"][:3500])
         except HTTPError as error:
             status = error.code
             error.close()
@@ -357,7 +396,7 @@ def create_app(store=None, model: Callable[[], Model] = configured_model,
         started = perf_counter()
         snapshot = await run_in_threadpool(record_turn, store, model, str(room_id), str(participant_id),
                                            str(event_id), text, "microphone", timings=timings,
-                                           enqueue_extraction=enqueue_extraction)
+                                           enqueue_extraction=enqueue_extraction, connectors=connectors)
         timings["meeting"] = perf_counter() - started
         response.headers["Server-Timing"] = server_timing(timings)
         return room_response(snapshot)

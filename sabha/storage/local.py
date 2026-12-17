@@ -21,6 +21,9 @@ class ProductStore:
                            "DO UPDATE SET state = excluded.state", (session, json.dumps(state)))
             return result
 
+    def open_blocker_titles(self):
+        return []
+
 
 class AgentMemory:
     """Raw archive, recent turns, compacted batches, rollup, and pinned facts."""
