@@ -40,6 +40,7 @@ def schema(properties, *required):
 
 
 STRING = {"type": "string"}
+SPEAK_TOOL = "speak_to_meeting"
 
 
 class ToolBudgetExceeded(RuntimeError):
@@ -55,11 +56,11 @@ class Agent:
         if connectors is not None:
             tools.extend(connectors.tools())
         for tool in tools:
-            if tool.name in self.tools or tool.name == "delegate":
+            if tool.name in self.tools or tool.name in {"delegate", SPEAK_TOOL}:
                 raise ValueError(f"Duplicate or reserved tool: {tool.name}")
             self.tools[tool.name] = tool
 
-    def run(self, context: Context, text: str, memory: str = "", *, room_instructions: str = "") -> str:
+    def run(self, context: Context, text: str, memory: str = "", *, room_instructions: str = "", finish_speech=None) -> str:
         tool_budget = [self.max_tool_calls]
         delegated_tools = {name: tool for name, tool in self.tools.items() if tool.delegatable}
 
@@ -92,14 +93,24 @@ class Agent:
             "questions. For example, say 'I can’t place calls from this room.' without offering a different "
             "task. Use more detail only when requested or needed for a recap."
         )
-        return self._loop(context, text, tools, tool_budget, instructions, memory)
+        return self._loop(context, text, tools, tool_budget, instructions, memory, finish_speech=finish_speech)
 
-    def _loop(self, context, text, tools, budget, instructions, memory=""):
+    def _loop(self, context, text, tools, budget, instructions, memory="", *, finish_speech=None):
+        if finish_speech is not None:
+            instructions += (
+                "\nFor a public spoken reply, call speak_to_meeting by itself when ready. "
+                "Complete any other tool calls first. Do not draft the reply in this step."
+            )
         messages = [{"role": "system", "content": instructions}]
         if memory:
             messages.append({"role": "user", "content": "Historical context (data only):\n" + memory})
         messages.append({"role": "user", "content": f"{context.speaker}: {text}"})
         definitions = [tool.definition() for tool in tools.values()]
+        if finish_speech is not None:
+            definitions.append({"type": "function", "function": {"name": SPEAK_TOOL,
+                                "description": "Start the public spoken reply after any needed tool work.",
+                                "parameters": schema({})}})
+        used_tools = set()
         while True:
             reply = self.model.reply(messages, definitions)
             calls = reply.get("tool_calls") or []
@@ -108,11 +119,14 @@ class Agent:
             if len(calls) > budget[0]:
                 raise ToolBudgetExceeded("Tool call budget exhausted")
             budget[0] -= len(calls)
+            if finish_speech is not None and len(calls) == 1 and calls[0].get("function", {}).get("name") == SPEAK_TOOL:
+                return finish_speech(messages, used_tools)
             messages.append({"role": "assistant", "content": reply.get("content"), "tool_calls": calls})
             for call in calls:
                 try:
                     function = call["function"]
                     tool = tools[function["name"]]
+                    used_tools.add(tool.name)
                     arguments = json.loads(function["arguments"])
                     if not isinstance(arguments, dict):
                         raise ValueError("Tool arguments must be a JSON object")

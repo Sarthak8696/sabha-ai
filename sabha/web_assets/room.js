@@ -1,5 +1,6 @@
 import { SILENCE_MS, SpeechTurns, speechWav } from "./turn-detection.mjs";
 import { ReplyPlayback } from "./reply-playback.mjs";
+import { LIVE_REPLY_TYPE, voiceEvents } from "./live-voice.mjs";
 
 const element = id => document.getElementById(id);
 const speaker = element("speaker");
@@ -41,6 +42,7 @@ let spokenReplies = sessionStorage.getItem("sabhaSpokenReplies") !== "off";
 let attendance = new Set();
 let silenceTimer;
 let speechOnset = 0;
+let liveReply;
 const playback = new ReplyPlayback(controls);
 
 const lastReply = state => state?.messages.findLast(entry => entry.source === "agent");
@@ -52,7 +54,7 @@ function scopedURL(path) {
   return url.href;
 }
 
-async function api(path, options, timing) {
+async function roomFetch(path, options, timing) {
   const response = await fetch(scopedURL(path), options);
   if (timing) timing.roomServer = response.headers.get("Server-Timing");
   if (!response.ok) {
@@ -61,7 +63,11 @@ async function api(path, options, timing) {
     error.status = response.status;
     throw error;
   }
-  return response.json();
+  return response;
+}
+
+async function api(path, options, timing) {
+  return (await roomFetch(path, options, timing)).json();
 }
 
 function controls() {
@@ -89,7 +95,7 @@ function controls() {
   spoken.disabled = transcribing || leftRoom;
   element("spoken-label").textContent = spokenReplies && !transcribing ? "Spoken replies on" : "Spoken replies off";
   spoken.setAttribute("aria-pressed", String(spokenReplies && !transcribing));
-  play.disabled = transcribing || leftRoom || !lastReply(room);
+  play.disabled = transcribing || leftRoom || (!playback.active && !lastReply(room));
   element("play-label").textContent = playback.active ? "Stop reply" : "Play last reply";
   element("play-symbol").setAttribute("href", playback.active ? "/assets/icons.svg#stop" : "/assets/icons.svg#play");
   for (const tile of element("participants").children) {
@@ -100,7 +106,7 @@ function controls() {
 
 function scheduleSilence() {
   clearTimeout(silenceTimer);
-  if (room?.meeting?.mode !== "facilitator" || !room.standup?.active || room.standup.waiting
+  if (room?.meeting?.mode !== "facilitator" || !room.standup?.active || room.standup.waiting || room.standup.held_for_update
       || leftRoom || !microphone || joining || busy || draining || audioQueue.length || activeSpeaker
       || playback.active || (spokenReplies && speechStatus.textContent)) return;
   const position = room.messages.at(-1)?.position ?? 0;
@@ -134,7 +140,7 @@ leaveRoom.addEventListener("click", () => {
   leftRoom = true;
   audioQueue.length = 0;
   stopMic();
-  playback.stop();
+  stopReply();
   feedback.textContent = "";
   speechStatus.textContent = "";
   startMeeting.focus();
@@ -188,7 +194,7 @@ function reportVoiceTiming(timing, outcome) {
     turnDetectionMs: ms(timing.lastVoiced, timing.completed),
     requestQueueMs: ms(timing.completed, timing.submitted),
     transcriptAndReplyMs: ms(timing.submitted, timing.replyReady),
-    speechToPlaybackStartMs: ms(timing.replyReady, timing.audioStarted),
+    speechToPlaybackStartMs: ms(timing.firstClip ?? timing.replyReady, timing.audioStarted),
     voiceEndToPlaybackStartMs: ms(timing.lastVoiced, timing.audioStarted),
     roomServer: timing.roomServer, ttsServer: timing.ttsServer,
   });
@@ -211,6 +217,14 @@ async function playReply(entry, timing) {
   }
 }
 
+function stopReply() {
+  if (liveReply) {
+    liveReply.interrupted = true;
+    if (liveReply.committed) liveReply.controller.abort();
+  }
+  playback.stop();
+}
+
 spoken.addEventListener("click", async () => {
   spokenReplies = !spokenReplies;
   sessionStorage.setItem("sabhaSpokenReplies", spokenReplies ? "on" : "off");
@@ -218,11 +232,11 @@ spoken.addEventListener("click", async () => {
   controls();
   if (spokenReplies) {
     if (await enablePlayback() && spokenReplies) void playReply(lastReply(room));
-  } else playback.stop();
+  } else stopReply();
 });
 
 play.addEventListener("click", async () => {
-  if (playback.active) playback.stop();
+  if (playback.active) stopReply();
   else if (await enablePlayback()) void playReply(lastReply(room));
 });
 
@@ -420,7 +434,7 @@ function render(next) {
 }
 
 async function createRoom(restore = false) {
-  playback.stop();
+  stopReply();
   speechStatus.textContent = "";
   stopMic();
   selectPanel(panelTabs[0]);
@@ -459,7 +473,63 @@ async function createRoom(restore = false) {
   }
 }
 
-async function submit(path, options, status, timing) {
+function requestSpokenTurn(path, options, timing) {
+  const turn = { controller: new AbortController(), interrupted: false, committed: false };
+  liveReply = turn;
+  speechStatus.textContent = "";
+  return new Promise((resolve, reject) => {
+    async function read() {
+      const response = await roomFetch(path, { ...options, headers: { ...options.headers, Accept: LIVE_REPLY_TYPE },
+        signal: turn.controller.signal }, timing);
+      if (!response.body || !response.headers.get("Content-Type")?.startsWith(LIVE_REPLY_TYPE)) {
+        resolve({ snapshot: await response.json(), streamed: false });
+        return;
+      }
+      let output;
+      let started = false;
+      const clips = new ReadableStream({
+        start(controller) { output = controller; },
+        cancel() { output = null; },
+      });
+      try {
+        for await (const event of voiceEvents(response)) {
+          if (event.type === "reply") {
+            turn.committed = true;
+            if (timing) timing.roomServer = event.reply.server_timing;
+            resolve({ snapshot: event.reply.room, streamed: event.streamed });
+            if (turn.interrupted) return;
+          } else if (event.type === "error") {
+            throw new Error(event.detail);
+          } else if (event.type === "audio" && !turn.interrupted && liveReply === turn && spokenReplies && !leftRoom) {
+            if (!started) {
+              started = true;
+              if (timing) timing.firstClip = performance.now();
+              void playback.playClips(clips, timing, () => reportVoiceTiming(timing, "playback_started")).catch(error => {
+                void clips.cancel().catch(() => {});
+                if (!turn.interrupted && liveReply === turn) speechStatus.textContent = error.message;
+              });
+            }
+            output?.enqueue(Uint8Array.from(atob(event.mp3), byte => byte.charCodeAt(0)));
+          } else if (event.type === "speech_error" && !turn.interrupted && liveReply === turn) {
+            speechStatus.textContent = event.detail;
+          }
+        }
+        if (!turn.committed) throw new Error("The meeting reply was interrupted. Try again.");
+      } finally {
+        output?.close();
+      }
+    }
+    void read().catch(error => {
+      if (!turn.committed) reject(error);
+      else if (!turn.interrupted && liveReply === turn) speechStatus.textContent = error.message;
+    }).finally(() => {
+      if (liveReply === turn) liveReply = undefined;
+      controls();
+    });
+  });
+}
+
+async function submit(path, options, status, timing, canStream = false) {
   busy = true;
   feedback.textContent = status;
   controls();
@@ -467,14 +537,17 @@ async function submit(path, options, status, timing) {
     const previousReply = lastReply(room)?.id;
     const previousOnset = speechOnset;
     if (timing) timing.submitted = performance.now();
-    render(await api(path, options, timing));
+    const { snapshot, streamed } = canStream && spokenReplies && room.meeting?.mode !== "transcribe"
+      ? await requestSpokenTurn(path, options, timing)
+      : { snapshot: await api(path, options, timing), streamed: false };
+    render(snapshot);
     if (timing) timing.replyReady = performance.now();
     feedback.textContent = "";
     const reply = lastReply(room);
     if (reply && reply.id !== previousReply) {
       if (!spokenReplies) reportVoiceTiming(timing, "chat_only");
       else if (speechOnset !== previousOnset) reportVoiceTiming(timing, "playback_superseded");
-      else void playReply(reply, timing);
+      else if (!streamed) void playReply(reply, timing);
     } else reportVoiceTiming(timing, "no_reply");
     return true;
   } catch (error) {
@@ -498,7 +571,7 @@ element("composer").addEventListener("submit", async event => {
   }
   if (await submit(`/api/rooms/${room.id}/messages`, {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(pending),
-  }, "Sending…")) {
+  }, "Sending…", undefined, true)) {
     message.value = "";
     pending = undefined;
   }
@@ -511,7 +584,7 @@ async function drainAudio() {
   try {
     while (!leftRoom && audioQueue.length) {
       const turn = audioQueue.shift();
-      await submit(turn.path, { method: "POST", body: turn.audio }, "Transcribing and updating standup…", turn.timing);
+      await submit(turn.path, { method: "POST", body: turn.audio }, "Transcribing and updating standup…", turn.timing, true);
     }
   } finally {
     draining = false;
@@ -556,10 +629,11 @@ mic.addEventListener("click", async () => {
     let smartTurnAvailable = true;
     captureNote.textContent = "The mic detects the end of each turn automatically.";
     const turns = new SpeechTurns({
+      onsetFrames: () => playback.playing ? 2 : 4,
       onStart() {
         speechOnset++;
         activeSpeaker = speaker.value;
-        if (playback.active) playback.stop();
+        stopReply();
         controls();
       },
       async isComplete(frames, signal) {
@@ -621,7 +695,7 @@ mic.addEventListener("click", async () => {
   }
 });
 
-window.addEventListener("pagehide", () => { playback.stop(); stopMic(); clearTimeout(silenceTimer); });
+window.addEventListener("pagehide", () => { stopReply(); stopMic(); clearTimeout(silenceTimer); });
 window.setInterval(refreshFollowups, 2000);
 document.addEventListener("visibilitychange", refreshFollowups);
 element("new-room").addEventListener("click", () => createRoom());

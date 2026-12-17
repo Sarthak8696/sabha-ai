@@ -1,6 +1,7 @@
 """Chat completion model adapters."""
 
 import json
+from urllib.request import Request, urlopen
 
 from sabha.providers.http import request_json
 
@@ -23,6 +24,27 @@ class ChatCompletionsModel:
         return self.reply(messages, [], response_format={
             "type": "json_schema", "json_schema": {"name": name, "strict": True, "schema": schema},
         })
+
+    def stream_structured(self, messages, name, schema):
+        request = Request(self.endpoint, data=json.dumps({
+            "model": self.model, "messages": messages, "stream": True,
+            "response_format": {
+                "type": "json_schema", "json_schema": {"name": name, "strict": True, "schema": schema},
+            },
+        }).encode(), headers={"Accept": "text/event-stream", "Content-Type": "application/json", **self.headers})
+        with urlopen(request, timeout=20) as response:
+            for line in response:
+                if not line.startswith(b"data:"):
+                    continue
+                data = line[5:].strip()
+                if data == b"[DONE]":
+                    return
+                event = json.loads(data)
+                if event.get("error"):
+                    raise ValueError("Model stream failed")
+                for choice in event.get("choices", []):
+                    if content := choice.get("delta", {}).get("content"):
+                        yield content
 
     def summarize(self, entries):
         return self.reply([

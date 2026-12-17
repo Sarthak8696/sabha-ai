@@ -5,8 +5,10 @@ import wave
 from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 from pathlib import Path
+from threading import Event
 from time import monotonic, sleep
 from unittest.mock import patch
+from urllib.error import HTTPError
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
@@ -24,32 +26,106 @@ def demo_wav(sample_rate=16_000):
     return data.getvalue()
 
 
+def call_tool(name, arguments, call_id=None):
+    return {"tool_calls": [{"id": call_id or name, "type": "function",
+                            "function": {"name": name, "arguments": json.dumps(arguments)}}]}
+
+
 class DemoVoiceTests(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.store = RoomStore(Path(directory.name) / "demo.sqlite3")
         self.captured = []
+        self.selections = {}
+        self.tool_records = {}
         self.speech_inputs = []
         self.select = lambda context: [{"id": "REL-218", "field": "status"}]
+        self.voice_question = "What is holding up Checkout?"
         self.note_titles = iter(())
 
     def model(self):
         return self
 
     def reply(self, messages, tools):
+        if any(tool["function"]["name"] == "search_workspace" for tool in tools):
+            return self.workspace_reply(messages)
         if tools:
             if messages[-1]["role"] == "tool":
                 return {"content": ""}
             return {"tool_calls": [{"id": "save", "function": {"name": "save_meeting_note",
                     "arguments": json.dumps({"kind": "blocker", "body": next(self.note_titles)})}}]}
+        return self.compose_reply(messages)
+
+    def workspace_reply(self, messages):
+        retrieved = [message for message in messages if message["role"] == "tool"]
+        if not retrieved:
+            context = json.loads(messages[1]["content"].split("\n", 1)[1])
+            context["question"] = messages[-1]["content"].removeprefix("User: ")
+            self.captured.append(context)
+            selected = self.select(context)
+            self.selections[context["question"]] = selected
+            return call_tool("read_workspace_records", {"ids": [item["id"] for item in selected]},
+                             call_id=json.dumps(selected))
+        selected = json.loads(retrieved[0]["tool_call_id"])
+        records = {item["id"]: item for message in retrieved for item in json.loads(message["content"])["records"]}
+        question = messages[2]["content"].removeprefix("User: ")
+        self.tool_records[question] = records
+        if not records:
+            return {"content": "[]"}
+        if len(retrieved) == 1:
+            related = []
+            for item in selected:
+                record = records[item["id"]]
+                if item["field"] == "reporting_chain":
+                    related.append(record["owner_id"])
+                elif item["field"] in {"status", "outcome"}:
+                    related.extend([record.get("task_id"), *(entry["id"] for entry in record.get("prerequisites", []))])
+            related = list(dict.fromkeys(item for item in related if item and item not in records))
+            if related:
+                return call_tool("read_workspace_records", {"ids": related}, "related")
+        return {"content": json.dumps(selected)}
+
+    def compose_reply(self, messages):
         context = json.loads(messages[-1]["content"])
-        self.captured.append(context)
-        return {"content": json.dumps({"selections": self.select(context)})}
+        records = {item["id"]: item for item in context["records"]}
+        question = context["question"]
+        real_records = self.tool_records[question]
+
+        def identity(record):
+            return record["category"], record.get("title", record.get("name"))
+
+        reference_for = {identity(record): reference for reference, record in records.items()}
+        selected = [{**item, "id": reference_for[identity(real_records[item["id"]])]}
+                    for item in self.selections[question] if item["id"] in real_records]
+        if not selected:
+            return {"content": json.dumps({"kind": "no_evidence", "answer": UNKNOWN_ANSWER,
+                                           "source_ids": [], "topic_ids": []})}
+        parts = []
+        sources = list(dict.fromkeys([*(item["id"] for item in selected),
+                                     *(item for item, record in records.items() if record["category"] != "tickets")]))[:6]
+        for item in selected:
+            record = records[item["id"]]
+            title = record["title"] if record["category"] == "tickets" else f'The blocker “{record["title"]}”'
+            if item["field"] == "owner":
+                parts.append(f"{record['owner']} owns {title}.")
+            elif item["field"] == "reporting_chain":
+                owner = next(person for person in records.values() if person.get("name") == record["owner"])
+                chain = ", then ".join(person["name"] for person in owner["management_chain"])
+                parts.append(f"{owner['name']}’s reporting chain is {chain}.")
+            elif record["status"] == "Blocked":
+                open_prerequisites = ", ".join(entry["title"] for entry in record["prerequisites"] if entry["status"] != "Marked resolved")
+                parts.append(f"{title} is blocked, waiting on {open_prerequisites}.")
+                if item["field"] == "outcome":
+                    parts.append("The outcome is still unconfirmed.")
+            else:
+                parts.append(f"{title} is ready to verify. The outcome is still unconfirmed.")
+        return {"content": json.dumps({"kind": "answer", "answer": " ".join(parts),
+                                       "source_ids": sources, "topic_ids": [selected[0]["id"]]})}
 
     def transcribe(self, path):
         self.assertEqual(path.read_bytes(), demo_wav())
-        return "What is holding up Checkout?"
+        return self.voice_question
 
     def speak(self, answer):
         self.speech_inputs.append(answer)
@@ -71,12 +147,16 @@ class DemoVoiceTests(unittest.TestCase):
             result = client.post(route + "/voice", content=demo_wav(), headers=headers)
             self.assertEqual(result.status_code, 200, result.text)
             self.assertIn("transcribe;dur=", result.headers["Server-Timing"])
-            self.assertIn("select_facts;dur=", result.headers["Server-Timing"])
+            self.assertIn("workspace_agent;dur=", result.headers["Server-Timing"])
             initial = result.json()
             self.assertEqual(initial["transcript"], "What is holding up Checkout?")
             self.assertEqual(initial["answer"], "Checkout rollout is blocked, waiting on Staging access.")
-            self.assertEqual([item["quote"] for item in initial["sources"][1:]],
-                             [state["tasks"][0]["quote"], state["approvals"][0]["quote"]])
+            self.assertTrue({state["tasks"][0]["quote"], state["approvals"][0]["quote"]}.issubset(
+                item.get("quote") for item in initial["sources"]
+            ))
+            access = self.tool_records[initial["transcript"]]["PLAT-71"]
+            self.assertEqual([(task["title"], task["status"]) for task in access["dependent_work"]],
+                             [("Checkout rollout", "Blocked")])
             self.assertEqual(client.get(route).json(), state)
             other = client.post("/api/demos").json()["id"]
             self.assertEqual(client.get(initial["speech_url"].replace(route, f"/api/demos/{other}")).status_code, 404)
@@ -117,6 +197,154 @@ class DemoVoiceTests(unittest.TestCase):
             self.assertEqual(answer.json()["sources"], [])
             self.assertEqual(self.speech_inputs, [])
 
+    def test_spoken_reply_synthesizes_first_sentence_before_model_finishes(self):
+        first_audio = Event()
+        first = "Checkout is waiting on staging access."
+        second = "Priya owns the rollout."
+        original_speech = self.speak
+
+        def stream(messages, name, schema):
+            yield '{"kind":"answer","source_ids":["REL-218"],"topic_ids":["REL-218"],"sentences":['
+            yield json.dumps(first)
+            self.assertTrue(first_audio.wait(5), "The first sentence should reach speech while the model is open")
+            yield ',' + json.dumps(second) + ']}'
+
+        def synthesize(sentence):
+            audio = original_speech(sentence)
+            if sentence == first:
+                first_audio.set()
+            return audio
+
+        with patch.object(self, "speak", side_effect=synthesize), \
+                patch.object(self, "stream_structured", side_effect=stream, create=True), self.client(True) as client:
+            base = "/api/demos/" + client.post("/api/demos").json()["id"]
+            chat = client.post(base + "/chats").json()["id"]
+            reply = client.post(base + "/voice", content=demo_wav(), headers={
+                "Content-Type": "audio/wav", "Accept": "application/x-ndjson", "X-Sabha-Chat": chat,
+            })
+            events = [json.loads(line) for line in reply.iter_lines()]
+            self.assertEqual([event["type"] for event in events], ["transcript", "sentence", "audio", "sentence", "audio", "reply"])
+            self.assertEqual(self.speech_inputs, [first, second])
+            final = events[-1]["reply"]
+            self.assertEqual(final["answer"], f"{first} {second}")
+            self.assertEqual(final["sources"][0]["key"], "REL-218")
+            saved = client.get(base + f"/chats/{chat}").json()["turns"]
+            self.assertEqual(saved[0]["answer"], final["answer"])
+
+    def test_spoken_reply_with_unknown_citation_keeps_claim_out_of_audio(self):
+        def stream(messages, name, schema):
+            yield '{"kind":"answer","source_ids":["unseen"],"topic_ids":[],"sentences":["Checkout shipped."]}'
+
+        with patch.object(self, "stream_structured", side_effect=stream, create=True), self.client(True) as client:
+            base = "/api/demos/" + client.post("/api/demos").json()["id"]
+            result = client.post(base + "/voice", content=demo_wav(), headers={
+                "Content-Type": "audio/wav", "Accept": "application/x-ndjson",
+            })
+            events = [json.loads(line) for line in result.iter_lines()]
+            self.assertEqual([event["type"] for event in events], ["transcript", "reply"])
+            self.assertEqual(events[-1]["reply"]["answer"], UNKNOWN_ANSWER)
+            self.assertEqual(self.speech_inputs, [])
+
+    def test_outcome_answers_read_the_record_before_responding_in_chat_or_speech(self):
+        unsupported = "Checkout definitely has not shipped."
+        expected = ("The outcome for Checkout rollout is still unconfirmed. "
+                    "The workspace records its status as Ready to verify. "
+                    "The workspace marks Staging access as resolved.")
+
+        def attribution(messages):
+            records = json.loads(messages[-1]["content"])["records"]
+            blocker = next(record["id"] for record in records
+                           if record["category"] == "blockers" and record["title"] == "Checkout rollout")
+            # The model can propose both records for one work item and omit the linked prerequisite.
+            return {"kind": "outcome", "source_ids": ["REL-218", blocker], "topic_ids": ["REL-218", blocker]}
+
+        def compose(messages):
+            return {"content": json.dumps({**attribution(messages), "answer": unsupported})}
+
+        def stream(messages, name, schema):
+            yield json.dumps({**attribution(messages), "sentences": [unsupported]})
+
+        with patch.object(self, "compose_reply", side_effect=compose), \
+                patch.object(self, "stream_structured", side_effect=stream, create=True), self.client(True) as client:
+            base = "/api/demos/" + client.post("/api/demos").json()["id"]
+            access = next(item for item in client.get(base).json()["approvals"] if item["title"] == "Staging access")
+            self.assertEqual(client.put(base + f"/approvals/{access['id']}").status_code, 204)
+            self.voice_question = "Has Checkout shipped?"
+            text = client.post(base + "/ask", json={"text": self.voice_question}).json()
+            self.assertEqual(text["answer"], expected)
+            self.assertEqual({item["key"] for item in text["sources"]}, {"REL-218", "PLAT-71"})
+            voice = client.post(base + "/voice", content=demo_wav(), headers={
+                "Content-Type": "audio/wav", "Accept": "application/x-ndjson",
+            })
+            events = [json.loads(line) for line in voice.iter_lines()]
+            self.assertEqual(events[-1]["reply"]["answer"], expected)
+            self.assertEqual(" ".join(self.speech_inputs), expected)
+
+    def test_saved_chats_keep_context_and_replies_private(self):
+        with self.client(True) as client:
+            base = "/api/demos/" + client.post("/api/demos").json()["id"]
+            other = "/api/demos/" + client.post("/api/demos").json()["id"]
+            chat = client.post(base + "/chats").json()["id"]
+            headers = {"X-Sabha-Chat": chat}
+            first = client.post(base + "/ask", json={"text": "What is blocking Checkout?"}, headers=headers).json()
+            self.assertEqual(first["topic_ids"], ["REL-218"])
+
+            def choose(context):
+                self.assertEqual(context["previous_topic_ids"], ["REL-218"])
+                self.assertEqual(context["recent_chat"][0]["question"], first["transcript"])
+                return [{"id": "REL-218", "field": "owner"}]
+
+            self.select = choose
+            self.voice_question = "Who owns it?"
+            typed = client.post(base + "/ask", json={"text": "Who owns it?"}, headers=headers)
+            spoken = client.post(base + "/voice", content=demo_wav(), headers={**headers, "Content-Type": "audio/wav"})
+            for branch in (typed, spoken):
+                self.assertEqual(branch.status_code, 200, branch.text)
+                self.assertEqual(branch.json()["answer"], "Priya owns Checkout rollout.")
+
+            self.assertEqual(client.post(other + "/ask", json={"text": "Who owns it?"}, headers=headers).status_code, 404)
+            new_chat = client.post(base + "/chats").json()["id"]
+
+            def empty_context(context):
+                self.assertEqual(context["recent_chat"], [])
+                self.assertEqual(context["previous_topic_ids"], [])
+                return [{"id": "PAY-104", "field": "status"}]
+
+            self.select = empty_context
+            client.post(base + "/ask", json={"text": "What is blocking Payments?"}, headers={"X-Sabha-Chat": new_chat})
+            cookies = dict(client.cookies)
+
+        with self.client(True) as visitor:
+            self.assertEqual(visitor.get(base + "/chats").json(), [])
+            self.assertEqual(visitor.get(base + f"/chats/{chat}").status_code, 404)
+            self.assertEqual(visitor.get(first["speech_url"]).status_code, 404)
+        with self.client(False) as returned:
+            returned.cookies.update(cookies)
+            saved = returned.get(base + f"/chats/{chat}").json()
+            self.assertEqual([item["transcript"] for item in saved["turns"]], [first["transcript"], "Who owns it?", "Who owns it?"])
+            self.assertEqual(saved["turns"][0]["sources"], first["sources"])
+            self.assertEqual([item["id"] for item in returned.get(base + "/chats").json()], [new_chat, chat])
+
+    def test_help_clarification_and_missing_evidence_have_different_replies(self):
+        with self.client(True) as client:
+            base = "/api/demos/" + client.post("/api/demos").json()["id"]
+            for kind, expected in (("conversation", "I can help with tickets and meeting updates."),
+                                   ("clarification", "Which ticket do you mean?"), ("no_evidence", UNKNOWN_ANSWER)):
+                output = {"content": json.dumps({"kind": kind, "answer": expected, "source_ids": [], "topic_ids": []})}
+                with self.subTest(kind=kind), patch.object(self, "reply", side_effect=[{"content": ""}, output]):
+                    response = client.post(base + "/ask", json={"text": "A question"})
+                self.assertEqual(response.json()["answer"], expected)
+                self.assertEqual(response.json()["topic_ids"], [])
+
+    def test_provider_http_failure_is_not_a_missing_record_reply(self):
+        with self.client(True) as client:
+            base = "/api/demos/" + client.post("/api/demos").json()["id"]
+            failure = HTTPError("https://example.test", 503, "Unavailable", {}, None)
+            with patch.object(self, "reply", side_effect=failure):
+                response = client.post(base + "/ask", json={"text": "What is blocking Checkout?"})
+            self.assertEqual(response.status_code, 502)
+            self.assertIn("answer provider", response.json()["detail"])
+
     def test_default_voice_config_requires_sarvam_instead_of_falling_back(self):
         with patch.dict("os.environ", {"OPENAI_API_KEY": "unused-fixture", "SABHA_DEMO_VOICE": "1"}, clear=True), \
                 TestClient(create_demo_app(self.store)) as client:
@@ -141,8 +369,7 @@ class DemoVoiceTests(unittest.TestCase):
             first = client.post(base + "/ask", json={"text": "Who owns the support handoff, and who manages them?"}).json()
             self.assertEqual(first["answer"],
                              "Lee owns Support handoff. Lee’s reporting chain is Priya, then Maya.")
-            self.assertEqual([source["id"] for source in first["sources"]],
-                             ["SUP-19", "person:lee", "person:priya", "person:maya"])
+            self.assertEqual([source["id"] for source in first["sources"]], ["SUP-19", "person:lee"])
             self.assertTrue(first["sources"][1]["url"].endswith("person=person%3Alee#people"))
             self.assertEqual(client.put(people + "/person:maya/manager", json={"manager_id": "person:lee"}).status_code, 409)
             self.assertEqual(client.put(people + "/person:lee/manager", json={"manager_id": "person:unknown"}).status_code, 404)
@@ -176,11 +403,16 @@ class DemoVoiceTests(unittest.TestCase):
 
     def test_dashboard_and_live_room_share_the_demo_scope(self):
         with self.client(True) as client:
-            self.assertIn('data-demo="true"', client.get("/").text)
+            dashboard_page = client.get("/").text
+            self.assertIn('data-demo="true"', dashboard_page)
+            self.assertNotIn("/assets/demo-theme.css", dashboard_page)
             demo_id = client.post("/api/demos").json()["id"]
             other_id = client.post("/api/demos").json()["id"]
             base = f"/api/demos/{demo_id}/workspace"
             room_id = client.get(base).json()["room_id"]
+            room_page = client.get("/", params={"room": room_id, "demoRun": demo_id}).text
+            self.assertLess(room_page.index("/assets/brand.css"), room_page.index("/assets/demo-theme.css"))
+            self.assertIn("/assets/demo-theme.css", client.get("/", params={"view": "intro"}).text)
             dashboard = client.get(base + "/dashboard").json()
             self.assertEqual(len(dashboard["important_notes"]), 3)
             self.assertIn("SEARCH-32", {ticket["key"] for ticket in client.get(base + "/tickets").json()})
@@ -192,14 +424,13 @@ class DemoVoiceTests(unittest.TestCase):
             self.assertEqual(client.put(base + f"/dashboard/items/{access['id']}", json={"marked": True}).status_code, 204)
             checkout = next(ticket for ticket in client.get(base + "/tickets").json() if ticket["key"] == "REL-218")
             self.assertEqual(checkout["status"], "Ready to verify")
-            answer = client.post(f"/api/demos/{demo_id}/ask", json={"text": "What changed?"})
+            answer = client.post(f"/api/demos/{demo_id}/ask", json={"text": "What changed for Checkout?"})
             self.assertEqual(answer.status_code, 200, answer.text)
             self.assertIn("Checkout rollout is ready to verify", answer.json()["answer"])
-            context = self.captured[-1]["demo_state"]
-            self.assertTrue(any("900 to 230" in item["quote"] for item in context["updates"]))
-            self.assertEqual(len(context["tickets"]), 6)
+            self.assertTrue(any("900 to 230" in item["body"] for item in dashboard["important_notes"]))
+            self.assertEqual(len(client.get(base + "/tickets").json()), 6)
 
-    def test_compare_two_tickets_and_recheck_markers_after_the_model_returns(self):
+    def test_compare_two_tickets_using_markers_at_tool_execution(self):
         with self.client(True) as client:
             base = "/api/demos/" + client.post("/api/demos").json()["id"]
             state = client.get(base).json()
@@ -210,7 +441,7 @@ class DemoVoiceTests(unittest.TestCase):
             self.assertEqual(client.put(dashboard + access["id"], json={"marked": True}).status_code, 204)
 
             def choose(context):
-                self.assertEqual(context["demo_state"]["tasks"][0]["status"], "ready_to_recheck")
+                self.assertEqual(client.get(base).json()["tasks"][0]["status"], "ready_to_recheck")
                 self.assertEqual(client.put(dashboard + access["id"], json={"marked": False}).status_code, 204)
                 return [{"id": "REL-218", "field": "outcome"}, {"id": "PAY-104", "field": "status"}]
 
@@ -227,8 +458,8 @@ class DemoVoiceTests(unittest.TestCase):
         with self.client(True) as client:
             base = "/api/demos/" + client.post("/api/demos").json()["id"]
             for output in ('{"answer":"Checkout shipped","status_task_id":null}',
-                           '{"selections":[{"id":"REL-218","field":"status"}],"answer":"Checkout shipped"}',
-                           '{"selections":[{"id":"REL-218","field":"shipped"}]}', "invalid JSON"):
+                           '{"kind":"answer","selections":[{"id":"REL-218","field":"status"}],"answer":"Checkout shipped"}',
+                           '{"kind":"answer","selections":[{"id":"REL-218","field":"shipped"}]}', "invalid JSON"):
                 with self.subTest(output=output), patch.object(self, "reply", return_value={"content": output}):
                     result = client.post(base + "/ask", json={"text": "Has Checkout shipped?"})
                     self.assertEqual(result.status_code, 200)
@@ -295,7 +526,7 @@ class DemoVoiceTests(unittest.TestCase):
             self.assertEqual(len(self.captured), 1)
 
     def test_daily_provider_budget_covers_spoken_questions_and_speech_across_restarts(self):
-        with patch.dict("os.environ", {"SABHA_DEMO_VOICE_DAILY_LIMIT": "3"}):
+        with patch.dict("os.environ", {"SABHA_DEMO_VOICE_DAILY_LIMIT": "6"}):
             with self.client(True) as client:
                 route = "/api/demos/" + client.post("/api/demos").json()["id"]
                 answer = client.post(route + "/voice", content=demo_wav(), headers={"Content-Type": "audio/wav"})
@@ -319,6 +550,6 @@ class DemoVoiceTests(unittest.TestCase):
             def ask(path):
                 return client.post(path, json={"text": "How is Checkout?"}).status_code
 
-            with ThreadPoolExecutor(max_workers=2) as workers:
-                self.assertEqual(sorted(workers.map(ask, paths)), [200, 429])
-        self.assertEqual(len(self.captured), 1)
+            with patch.object(self, "reply", return_value={"content": ""}) as model, ThreadPoolExecutor(max_workers=2) as workers:
+                self.assertEqual(sorted(workers.map(ask, paths)), [429, 429])
+            self.assertEqual(model.call_count, 1)

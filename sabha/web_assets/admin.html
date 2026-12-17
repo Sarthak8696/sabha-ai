@@ -260,9 +260,16 @@
           </section>
 
           <section id="ask" aria-labelledby="ask-title" hidden>
+            <aside id="ask-history" class="ask-history" aria-labelledby="ask-history-title">
+              <button type="button" id="ask-new-chat" class="ask-new-chat"><svg class="ui-icon" aria-hidden="true"><use href="/assets/icons.svg#plus"></use></svg>New chat</button>
+              <h2 id="ask-history-title">Recent chats</h2>
+              <p id="ask-history-empty" class="ask-history-empty">No saved chats yet.</p>
+              <ul id="ask-chat-list" class="ask-chat-list" aria-label="Saved chats"></ul>
+            </aside>
             <header class="ask-header">
               <a class="ask-back" href="#overview" aria-label="Back to dashboard"><svg class="ui-icon" aria-hidden="true"><use href="/assets/icons.svg#arrow-left"></use></svg><span>Dashboard</span></a>
               <h1 id="ask-title" tabindex="-1">Ask Sabha AI</h1>
+              <button type="button" id="ask-history-toggle" class="ask-history-toggle" aria-controls="ask-history" aria-expanded="false"><svg class="ui-icon" aria-hidden="true"><use href="/assets/icons.svg#chat"></use></svg>Chats</button>
               <p class="ask-workspace" id="ask-workspace-name"></p>
             </header>
             <div class="ask-scroll" id="ask-scroll" tabindex="0" role="region" aria-label="Conversation">
@@ -270,12 +277,6 @@
                 <span class="brand" aria-hidden="true"><span class="brand-mark"><span class="waveform"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span></span></span>
                 <h2>What’s happening in your workspace?</h2>
                 <p>Ask about tickets, blockers, or meeting updates.</p>
-                <div class="ask-examples" aria-label="Example questions">
-                  <button type="button" data-question="What’s the status of the Checkout rollout?">Checkout status</button>
-                  <button type="button" data-question="What is blocking Payments?">Payments blockers</button>
-                  <button type="button" data-question="What improved search latency?">Search performance</button>
-                  <button type="button" data-question="Who owns the support handoff?">Support handoff</button>
-                </div>
               </div>
               <ol class="ask-replies" id="ask-replies" aria-live="polite"></ol>
             </div>

@@ -13,7 +13,8 @@ flowchart TB
         Portal["admin.js and admin-meetings.js · workspace overview, recent records, and settings"]
         DashboardUI["admin-dashboard.js · live overview, blockers, notes, and ticket views"]
         DemoVoiceUI["admin-ask.js and demo-voice.js · full-screen conversation and speech activity"]
-        Brand["brand.css and icons.svg · shared colors, typography, waveform, and icons"]
+        Brand["brand.css and icons.svg · workspace palette, typography, waveform, and icons"]
+        DemoPalette["demo-theme.css · charcoal and violet meeting palette"]
         Appearance["Theme and sidebar preferences · localStorage"]
         Capture["AudioWorklet · PCM frames"]
         VAD["SpeechTurns · speech onset, pause detection, WAV encoding"]
@@ -24,6 +25,7 @@ flowchart TB
         Portal --- Appearance
         Portal --> DashboardUI
         UI --- Brand --- Portal
+        UI -.->|Demo meeting| DemoPalette
     end
 
     subgraph App["Python process"]
@@ -31,7 +33,8 @@ flowchart TB
         Demo["demo.py · isolated seeded workspace and live room"]
         DemoWorkspace["demo_workspace.py · fictional tickets and workspace API"]
         DemoVoice["demo_voice.py · grounded questions and scoped playback"]
-        DemoAnswers["demo_answers.py · fact selection and status rendering"]
+        VoiceStream["voice_stream.py · sentence synthesis and browser events"]
+        DemoAnswers["demo_answers.py · workspace lookup tools and cited model replies"]
         ReportingGraph["organization.py · per-workspace reporting graph in memory"]
         DemoRecords["storage/demo_records.py · workspace tickets, roster, and reporting lines"]
         Meeting["meeting.py · meeting modes, timed events, and turn processing"]
@@ -50,6 +53,7 @@ flowchart TB
         TurnModel["providers/turn.py · Smart Turn v3.2 on CPU"]
         Chat["providers/chat.py · chat HTTP adapters"]
         API --> Meeting
+        API --> VoiceStream --> Speech
         API --> Admin
         Admin --> Dashboard
         Admin --> Jira
@@ -60,7 +64,8 @@ flowchart TB
         Demo --> DemoRecords
         DemoVoice --> TurnModel
         DemoVoice --> Speech
-        DemoVoice --> DemoAnswers --> Chat
+        DemoVoice --> DemoAnswers --> Agent
+        DemoAnswers -->|Compose cited reply| Chat
         DemoAnswers --> ReportingGraph
         DemoWorkspace --> DemoRecords
         Meeting --> Chat
@@ -101,8 +106,8 @@ flowchart TB
     DemoRecords --> DemoRooms
     Demo -->|"Run-scoped browser room routes"| API
     Demo -->|"Background tick, dependency publication only"| Dependencies
-    DemoVoiceUI <-->|"Finalized WAV or typed question, answer and sources"| DemoVoice
-    DemoVoice <-->|"Demo state, voice usage and reply IDs"| DemoRooms
+    DemoVoiceUI <-->|"Saved chats, questions, sources and reply audio"| DemoVoice
+    DemoVoice <-->|"Demo state, saved threads, voice usage and replies"| DemoRooms
     Skills --> Rooms
     Skills --> CLIStore
     CLI --> CLIStore
@@ -125,14 +130,15 @@ flowchart TB
 
 | Component | What it owns |
 |---|---|
-| [Browser assets](../sabha/web_assets/) | The browser room uses a top call toolbar, participant gallery, and a meeting panel. The admin home shows blockers, notes, dependencies, recent Jira tickets, and up to three meeting records. A dashboard source link opens the meeting record and focuses the linked transcript entry. Both screens share brand tokens, the waveform mark, and a same-origin SVG sprite. The admin stores appearance and desktop sidebar preferences in localStorage. The room uses the dark palette. The HTML and unversioned assets require browser cache revalidation, and assets return `304` when their ETag matches. |
+| [Browser assets](../sabha/web_assets/) | The admin home shows blockers, notes, dependencies, recent Jira tickets, and up to three meeting records. A dashboard source link opens the meeting record and focuses the linked transcript entry. The workspace uses blue with gold primary actions. The demo meeting room adds charcoal surfaces and violet controls through `demo-theme.css`. The workspace and room share typography, the waveform mark, and a same-origin SVG sprite. The admin stores appearance and sidebar preferences in localStorage. Browser assets use ETag revalidation. |
 | [FastAPI entry point](../sabha/web.py) | HTTP request validation, temporary audio files, provider configuration, and response streaming. Uvicorn runs the app. |
 | [Admin API](../sabha/admin.py) | Issues secure cookies from operator-provisioned access codes, checks owner/admin membership, validates drafts, and edits tenant settings through the control plane. |
 | [Meeting workflow](../sabha/meeting.py) | Meeting startup, roster selection, silence events, intent classification, tool selection, and committing each room turn. It has no FastAPI dependency. |
 | [Blocker follow-ups](../sabha/followups.py) | An opt-in server worker extracts blocker changes from finalized participant turns, reviews open blockers when due, and records in-app follow-ups. Model output needs an exact transcript excerpt and can resolve only known local blocker IDs. |
 | [Dependency publication](../sabha/storage/dependency_followups.py) | Observes workspace blocker graph resolution, rechecks all current prerequisites and targets under room locks, and records one evidence-linked update per downstream blocker. |
 | [Workspace demo](../sabha/demo.py) | Loads the shared dashboard into an isolated workspace. It mounts the live meeting routes with run-scoped access and runs the dependency publisher. New transcript-backed blockers can enter the graph and the Q&A alongside seeded records. |
-| [Workspace answers](../sabha/demo_answers.py) | Asks the configured model to select record IDs and fact types. Renders claims and their sources from workspace state read after model selection. |
+| [Workspace answers](../sabha/demo_answers.py) | Runs read-only workspace tools through the shared agent loop, then uses the configured model to compose a cited reply from current records. |
+| [Demo chats](../sabha/storage/demo_chats.py) | Stores browser-scoped threads, ordered questions, citations, and links to stored replies in the demo database. |
 | [Agent runtime](../sabha/agent.py) | The model contract, tool schemas, dispatch, result feedback, shared tool budget, and optional delegation. |
 | [Skills](../sabha/skills/) | Python classes that expose tools. Standup owns turn order. Meeting notes and the scratchpad own different kinds of saved context. |
 | [Providers](../sabha/providers/) | Chat and audio HTTP calls. Chat adapters share a Chat Completions request format. The application holds provider keys server-side. |
@@ -196,7 +202,7 @@ sequenceDiagram
                 M->>D: Save update and deterministic handoff through Standup
             else Addressed request or other supported standup action
                 M->>A: Pass utterance, history, state, and allowed tools
-                loop Until final text or tool budget exhausted
+                loop Until ready to speak, final text, or tool budget exhausted
                     A->>L: Send messages and available tools
                     alt Tool calls
                         L-->>A: Tool names and arguments
@@ -205,14 +211,23 @@ sequenceDiagram
                         L-->>A: Text with no tool calls
                     end
                 end
+                opt Addressed spoken reply with read-only tool work
+                    A->>L: Stream final sentences after tools finish
+                    L-->>A: Completed sentences
+                    A-->>W: Queue sentences for synthesis during generation
+                    W->>S: Synthesize each sentence as it arrives
+                    S-->>W: Return playable clips
+                    W-->>B: Send clips as they become available
+                end
                 A-->>M: Final reply
                 M->>D: Stage assistant message when there is a reply
+                Note over M,D: A saved note from the current speaker keeps their update open
             end
         end
         M->>D: Commit the turn and its skill effects
     end
-    W-->>B: Room snapshot
-    opt New reply and spoken replies enabled
+    W-->>B: Committed room snapshot
+    opt Replay or single saved reply
         B->>W: GET speech for the saved assistant message
         W->>S: Open a Sarvam Bulbul audio stream
         S-->>W: Audio chunks
@@ -230,7 +245,7 @@ sequenceDiagram
 2. **Detect the end of the turn.** `SpeechTurns` uses frame amplitude to find the start of speech and keeps up to eight lead-in frames. After 800 ms of quiet, it sends up to the last eight seconds of the utterance, including a 160 ms audio tail, to the room server. Smart Turn v3.2 analyzes that audio with a Whisper feature extractor and ONNX Runtime. A score of at least 0.7 ends the turn. Resuming speech invalidates the pending decision. The browser submits after five seconds of quiet if the model is uncertain or unavailable. The candidate endpoint does not persist audio or forward it to a provider. The model weights are cached on first use. The full turn has no fixed duration cutoff.
 3. **Identify the source and upload.** The browser captures the participant selected in **Speaking as** when speech begins. It encodes the completed audio as mono 16 kHz WAV and sends one request per turn. Uploads from the tab are handled in order, with up to six waiting turns. In this demo the selected role supplies the name. There is no voice identification or separate stream per person.
 4. **Transcribe.** FastAPI validates the media type and streams the upload to a temporary file. By default Sarvam Saaras v4 transcribes the spoken language. The adapter splits WAVs into chunks of up to 30 seconds for Sarvam's REST limit and joins the results as one turn. The 4 MiB upload limit still applies to other audio formats. Only final text is added to the transcript. Streaming recognition and partial captions are planned.
-5. **Play the saved reply.** A join, start, or send gesture unlocks audio. The browser fetches speech by room and assistant message ID. On browsers with MP3 MediaSource support, it buffers and plays chunks as FastAPI relays them from the text-to-speech provider. Other browsers download and decode the clip through Web Audio. The server synthesizes up to 3,500 characters. The mic keeps processing echo-cancelled input during playback. Detected speech onset stops playback, cancels its upstream request, and suppresses audio for a reply that became stale while the new turn started. The stage displays playback and provider errors and **Play last reply** retries the latest response.
+5. **Play the reply.** A join, start, or send gesture unlocks audio. A conversational voice turn can start playback from the first completed sentence. The browser plays the clips in order with Web Audio. Standup prompts, confirmations of saved notes, and replay use the saved-message speech endpoint. The mic continues to process echo-cancelled input during playback. Two consecutive voiced frames trigger local cancellation during playback, discard queued clips, and leave the mic recording the interruption. The browser drops the rest of the audio stream once it has the committed room snapshot. **Play last reply** retries a saved response.
 
 ### Provider selection
 
@@ -241,11 +256,11 @@ sequenceDiagram
 | Intent and agent loop | Sarvam `sarvam-105b-conversations` | `SABHA_AGENT_PROVIDER=openai` selects OpenAI in the browser. `OPENAI_MODEL` and `SARVAM_MODEL` select the model. The CLI uses `--agent-provider` and `--agent-model`. |
 | Text-to-speech | Sarvam `bulbul:v4-flash`, Zarina's feminine `zarina_en_conversation` persona, Indian English, pace `1.0`, temperature `0.6` | `SARVAM_API_KEY`, optional `SARVAM_SPEAKER`, `SARVAM_LANGUAGE`, `SARVAM_TTS_PACE` (0.5–2), and `SARVAM_TTS_TEMPERATURE` (0.01–1). The CLI and browser use the same env configuration. Use `SABHA_TTS_PROVIDER=openai` for OpenAI `gpt-4o-mini-tts` or `elevenlabs` for ElevenLabs. ElevenLabs takes `ELEVENLABS_API_KEY`, `ELEVENLABS_VOICE_ID`, and an optional `ELEVENLABS_MODEL` (Flash v2.5 by default). |
 
-**Where latency comes from.** The browser waits for a short pause and a Smart Turn decision, then uploads and transcribes. The expected facilitator speaker's routine update can be routed and extracted in one structured chat request. The application checks any blocker excerpt against the utterance, applies the existing Standup skill, and writes the handoff immediately. Addressed requests still run through the tool loop, where each tool batch adds a model round trip. Models without the structured path use the label router and tool loop. Synthesis starts after the text reply is saved, and streaming audio can play before the full clip arrives. Ambient blocker extraction runs separately when enabled.
+**Where latency comes from.** The browser waits for a short pause and a Smart Turn decision, then uploads and transcribes. The expected facilitator speaker's routine update can be routed and extracted in one structured chat request. The application checks any blocker excerpt against the utterance, applies the existing Standup skill, and writes the handoff immediately. Addressed requests still run through the tool loop. The room agent may request a structured spoken reply once that work is complete. Synthesis overlaps model generation for read-only requests. Confirmations for changes to the room use audio after commit. Ambient blocker extraction runs separately when enabled.
 
 Voice rehearsal measures successful transcription, intent classification, tools and reply, and total meeting processing through the audio response's `Server-Timing` header. The speech response reports time until upstream TTS headers. With the `voiceTiming=1` query parameter, the browser logs the last voiced frame to playback start, intermediate intervals, and turn outcome. The start event is a browser measurement. Physical output and echo still need testing on speakers and headphones. The trace contains event IDs and timing metadata and stays in the browser console.
 
-**The facilitator's silence timer is separate from speech detection.** After kickoff, the browser waits five seconds while the mic is enabled and nobody is speaking. It also waits for pending turns and assistant playback to finish. Speech onset cancels the timer. The browser sends the latest transcript position with its silence event so the server can reject a stale or duplicate event. The standup skill defers the current speaker and calls on the next pending participant. Once everyone still outstanding has been prompted, it pauses the round and waits for missing updates. This timer runs in the open browser tab.
+**The facilitator's silence timer is separate from speech detection.** After kickoff, the browser waits five seconds while the mic is enabled and nobody is speaking. It also waits for pending turns and assistant playback to finish. Speech onset cancels the timer. The browser sends the latest transcript position with its silence event so the server can reject a stale or duplicate event. The standup skill normally defers the current speaker and calls on the next pending participant. When an addressed request saves a note for the current speaker, the same transaction marks their update as still due and returns a short confirmation. Browser and server both hold the floor through silence. A completed update or an ended standup releases the hold. The hold is stored in the existing standup state.
 
 ### Proactive blocker follow-ups
 
@@ -303,52 +318,89 @@ The standalone `sabha.demo:app` creates an independent SQLite workspace per run 
 
 ### Speaking to the workspace demo
 
-**Ask Sabha AI** opens a dedicated conversation view from the dashboard. The transcript scrolls independently of the bottom composer. The browser signals detected microphone speech and actual reply playback separately, and stops capture when leaving the view. When provider setup is incomplete, the composer still accepts drafts and example questions. Send and the microphone focus the server's setup message before making a provider request or requesting microphone permission. Ticket and roster sources open in a separate tab. Meeting sources open the attributed transcript.
+**Ask Sabha AI** opens a dedicated conversation view from the dashboard. The transcript scrolls independently of the bottom composer. **Recent chats** opens previous threads, and **New chat** starts with empty context. The browser signals detected microphone speech and actual reply playback separately, and stops capture when leaving the view. When provider setup is incomplete, the composer accepts drafts and the controls focus the server's setup message. Ticket and roster sources open in a separate tab. Meeting sources open the attributed transcript.
 
 ```mermaid
 sequenceDiagram
     participant B as Demo browser
-    participant V as Demo voice API
+    participant V as Demo chat and voice API
     participant S as Speech provider
     participant D as Isolated demo database
+    participant A as Agent with workspace lookup tools
     participant M as Configured chat model
+    B->>V: List, create, or reopen a chat using the browser cookie
+    V->>D: Scope history to the current demo run and browser
+    D-->>B: Saved chats or messages via the API
     opt Spoken question
-        B->>B: Show participant speaking while the mic captures speech
         B->>V: Send pause probe and finalized WAV
-        V->>D: Reserve voice usage for this run
         V->>S: Transcribe recorded question
         S-->>V: Question text
     end
-    V->>D: Read tickets, people, current blockers, approvals, and recent speaker updates
-    V->>M: Submit question and workspace records
-    M-->>V: Selected record IDs and fact types
-    V->>D: Read current state again after model selection
-    V->>V: Build reporting graph from the roster and render facts with sources
-    V->>D: Save rendered answer under scoped reply ID
+    V->>A: Send typed or transcribed question and recent turns in this chat
+    loop Until the model returns no calls or the budget ends
+        A->>M: Send question, tool definitions and previous results
+        M-->>A: Workspace lookup calls or end of tool loop
+        opt Model calls a tool
+            A->>D: Search or read current run records
+            D-->>A: Matching records
+        end
+    end
+    A->>D: Refresh the records fetched by tools
+    alt Spoken browser reply
+        A->>M: Stream source IDs followed by individual sentences
+        M-->>A: Reply kind and source IDs
+        A->>A: Validate citations against fetched records
+        alt Direct question about an unconfirmed outcome
+            A->>A: Build wording from cited status and prerequisites
+            A-->>V: Publish grounded outcome
+        else Other spoken answer
+            Note over M,S: Sentence synthesis overlaps model generation
+            loop Each completed sentence
+                M-->>A: Next sentence
+                A-->>V: Publish sentence as the model continues
+                V-->>B: Display sentence text
+                V->>S: Synthesize sentence
+                S-->>V: MP3 clip
+                V-->>B: Queue and play clip
+            end
+        end
+    else Typed reply or legacy API client
+        A->>M: Compose a complete cited reply
+        M-->>A: Reply kind, text, and source IDs
+        opt Direct question about an unconfirmed outcome
+            A->>A: Build wording from cited status and prerequisites
+        end
+    end
+    V->>D: Save the reply and chat turn together
     V-->>B: Transcript, answer, sources and speech URL
-    B->>V: Request this reply's audio
-    V->>S: Synthesize after reserving playback usage
-    S-->>B: MP3 chunks relayed by the voice API
-    B->>B: Show Sabha AI speaking when the player starts
+    opt Replay saved reply
+        B->>V: Request this reply's audio
+        V->>S: Synthesize the saved reply
+        S-->>B: Stream MP3 via the voice API
+    end
 ```
 
-`SABHA_DEMO_VOICE=1` and configured server credentials enable the dashboard's **Ask Sabha AI** view. The browser reuses Smart Turn and interruptible playback from the room. A voice-enabled demo starts loading the Smart Turn model in the background. Typed and transcribed questions use the same path. The model can select up to three records and indicate whether the question needs status, outcome, ownership, or a quote. The server validates selections against the run, renders current state using the same projection as the ticket view, and adds the evidence used to support each claim. A marker can clear a dependency or mark a blocker resolved. Delivery and access outcomes remain unconfirmed without a separate record. Empty, malformed, and unrecognized selections produce a short uncertainty response. The demo saves rendered text for playback and discards temporary audio after transcription. `Server-Timing` reports turn detection, transcription, selection and time to speech provider response headers separately. Per-run limits and the optional deployment-wide daily limit apply to the Q&A. Live room requests also reserve units against the deployment-wide budget. [Public deployment](demo-deployment.md)
+`SABHA_DEMO_VOICE=1` and configured server credentials enable typed and spoken questions. Sarvam is the default for the chat model, transcription, and speech. The browser reuses Smart Turn and interruptible playback from the room. Both input modes run the shared `Agent` with a six-tool-call budget and two read-only local tools, `search_workspace` and `read_workspace_records`. Each tool reads the current run's SQLite data, including the same ticket status projection that the dashboard uses. After the loop, a separate model request writes the reply from refreshed tool results. The server accepts citations only to fetched records. A dashboard resolution changes recorded readiness, while external outcomes require independent evidence. Invalid structured output returns an uncertainty reply. Provider HTTP failures surface separately as retryable errors. [Tool loop](../sabha/agent.py) · [Workspace tools](../sabha/demo_answers.py) · [Public deployment](demo-deployment.md)
 
-The hosted demo runs `sabha.demo:app` as one Railway container behind a public HTTPS endpoint. It writes fictional runs, follow-ups, and voice reservations to SQLite on a persistent `/data` volume. The service reads its Sarvam credential at runtime, and the browser calls same-origin demo endpoints. [Deployment instructions](demo-deployment.md)
+The microphone in Ask Sabha AI requests an NDJSON response. After the tools finish, the model streams the reply kind, source IDs, and up to three complete sentences. The server validates citations against fetched records before synthesis. Direct questions that the model classifies as outcome checks use application-generated wording for the cited work item. This wording comes from the current recorded status and cited resolved prerequisites, and preserves uncertainty about external completion. Other replies can start synthesis while the model writes the rest. The browser queues each MP3 clip through Web Audio and stops the queue when the user starts talking. The final event restores the full reply with links and replay. The API also supports a complete JSON response for existing voice clients. [Workspace answers](../sabha/demo_answers.py) · [Voice API](../sabha/demo_voice.py) · [Playback](../sabha/web_assets/reply-playback.mjs)
+
+The browser's HttpOnly cookie scopes threads and their playback to one browser within a demo run. `demo_chats` stores thread metadata and `demo_chat_turns` links to the saved reply, question, citations, and topic IDs. The next question gets up to six turns from that thread and its most recent cited topics. Earlier messages provide conversational context. Workspace facts come from current tools. The demo discards temporary audio after transcription. `Server-Timing` reports Smart Turn, transcription, workspace agent, and time to speech headers separately. Each provider call uses the deployment's configured daily budget, including extra model rounds and answer composition. Live room requests share that deployment budget.
+
+The Railway deployment runs `sabha.demo:app` as one container behind a public HTTPS endpoint. Its persistent `/data` volume holds the SQLite runs, follow-ups, saved chats, and usage counters. The service reads its Sarvam credential at runtime, and the browser calls same-origin demo endpoints. [Deployment instructions](demo-deployment.md)
 
 ```mermaid
 flowchart LR
     Visitor[Visitor microphone and browser] -->|HTTPS demo requests| Demo[Railway container · sabha.demo]
-    Demo -->|Scoped runs, follow-ups, voice reservations| Volume[SQLite on /data]
+    Demo -->|Scoped runs, follow-ups, saved chats, usage| Volume[SQLite on /data]
     Secret[Sealed Railway service variable] --> Demo
-    Demo <-->|Transcription, fact selection, speech| Sarvam[Sarvam API]
+    Demo <-->|Transcription, tool calls, reply composition, speech| Sarvam[Sarvam API]
 ```
 
 ### Reporting relationships in the demo
 
 The demo persists its ticket catalog and roster alongside meeting records in SQLite. It initializes each demo run once, including older runs on first access. A ticket's `owner_id` references a person in the same run. The **People** view reads that roster and can explicitly change a person's manager. The update runs in one transaction, rejects cycles, and affects only the current run.
 
-The question path builds an in-memory `ReportingGraph` from the latest stored roster. It traverses recorded links for managers, direct reports, management chains, or colleagues with the same manager. The model selects people and the relationship asked about. The app derives the answer and roster citations from the graph. The private product's employee directory and automatic reporting-line ingestion remain planned. The graph takes reporting authority from the recorded roster. [Persistence](../sabha/storage/demo_records.py) · [Graph](../sabha/organization.py) · [Answer rendering](../sabha/demo_answers.py)
+The workspace tools build an in-memory `ReportingGraph` from the latest stored roster. They traverse recorded links for managers, direct reports, management chains, or colleagues with the same manager. The model answers from the relationships returned by the tool and cites relevant roster records. The private product's employee directory and automatic reporting-line ingestion remain planned. [Persistence](../sabha/storage/demo_records.py) · [Graph](../sabha/organization.py) · [Workspace tools](../sabha/demo_answers.py)
 
 ## 3. Intent, tools, and standup state
 
@@ -523,7 +575,7 @@ sequenceDiagram
 
 Workspace admins can save inactive connector drafts. The production URL, credentials, and tool allowlist are reviewed by an operator. Admins can enable and disable approved connectors. Settings for the agent, transcription, spoken replies, meeting mode, and Entra directory are stored as preferences. The local room uses its server configuration. Entra sign-in and the connection from workspace configuration to the meeting runtime are covered in the [private beta plan](beta-release.md).
 
-The admin overview derives connector counts, sign-in status, and provider labels from the authenticated workspace response. The sidebar uses page fragments for navigation. System, light, and dark appearance are browser preferences stored locally for the admin portal.
+The admin overview derives connector counts, sign-in status, and provider labels from the authenticated workspace response. The sidebar uses page fragments for navigation. Light is the workspace default. The browser remembers an explicit Light, Dark, or System choice locally.
 
 The Meetings page lists workspace rooms and reads the original transcript, notes, and standup blockers from the room store. Notes can jump to the source transcript entry. The admin session issues a second HttpOnly cookie limited to room API paths. Every room-specific API resolves the stored workspace before a read or write, then verifies the session and current owner/admin membership. Sign-out revokes access to both paths. Anonymous demo rooms still use the local demo flow.
 

@@ -4,9 +4,10 @@ from sabha.agent import STRING, Tool, schema
 
 
 class MeetingNotes:
-    def __init__(self, room, event_id):
+    def __init__(self, room, event_id, *, on_save=None):
         self.room = room
         self.event_id = event_id
+        self.on_save = on_save
 
     def tools(self):
         return [Tool(
@@ -24,6 +25,8 @@ class MeetingNotes:
             raise ValueError("Invalid meeting note")
         body = body.strip()
         self.room.add_note(self.event_id, kind, body)
+        if self.on_save is not None:
+            self.on_save(context)
         return {"saved": True, "kind": kind, "body": body}
 
 

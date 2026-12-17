@@ -48,6 +48,7 @@ class Standup:
             state["remaining"].remove(context.speaker)
             state.pop("waiting", None)
             state.pop("idle_attempts", None)
+            state.pop("held_for_update", None)
             entry = {"speaker": context.speaker, "update": update, "blocker": blocker}
             if blocker and self.event_id:
                 self.store.add_note(self.event_id, "blocker", blocker)
@@ -59,9 +60,20 @@ class Standup:
             return state, {"complete": True, "updates": state["updates"]}
         return self.store.change_standup(context.session, change)
 
+    def hold_for_update(self, context):
+        def change(state):
+            if not state or not state["active"] or state["remaining"][0] != context.speaker:
+                return None, False
+            if state.get("held_for_update"):
+                return None, True
+            state["held_for_update"] = True
+            return state, True
+
+        return self.store.change_standup(context.session, change)
+
     def on_silence(self, session):
         def change(state):
-            if not state or not state["active"] or state.get("waiting"):
+            if not state or not state["active"] or state.get("waiting") or state.get("held_for_update"):
                 return None, None
             name = state["remaining"][0]
             attempts = state.setdefault("idle_attempts", {})
@@ -82,5 +94,6 @@ class Standup:
             if not state:
                 return None, {"error": "No standup in this session"}
             state["active"] = False
+            state.pop("held_for_update", None)
             return state, {"updates": state["updates"], "skipped": state["remaining"]}
         return self.store.change_standup(context.session, change)

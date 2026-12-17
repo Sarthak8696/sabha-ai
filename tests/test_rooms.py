@@ -9,6 +9,7 @@ from email.parser import BytesParser
 from email.policy import default
 from io import BufferedReader, BytesIO
 from pathlib import Path
+from threading import Event
 from unittest.mock import Mock, patch
 from urllib.error import HTTPError
 from uuid import uuid4
@@ -130,7 +131,8 @@ class RoomTests(unittest.TestCase):
             self.assertEqual(self.say(client, room, "I’m waiting on sample credentials.", event_id=event_id), result)
 
     def test_structured_facilitator_extracts_update_and_preserves_direct_requests(self):
-        model = ScriptedModel(tool_call("save_meeting_note", kind="note", body="Run smoke tests Friday"), "Saved.")
+        model = ScriptedModel(tool_call("save_meeting_note", kind="note", body="Run smoke tests Friday"),
+                              "Saved. Lee, your turn.")
         model.reply_structured = Mock(side_effect=[
             {"content": json.dumps({"intent": "addressed", "update": None, "blocker": None})},
             {"content": json.dumps({"intent": "standup_update", "update": "Checked the deploy",
@@ -142,15 +144,67 @@ class RoomTests(unittest.TestCase):
                         "present_ids": [person["id"] for person in room["participants"]]}).raise_for_status()
             state = self.say(client, room, "Sabha, note that we need to run smoke tests Friday.")
             self.assertEqual(state["standup"]["remaining"], ["Priya", "Lee"])
-            self.assertEqual(state["messages"][-1]["body"], "Saved.")
+            self.assertTrue(state["standup"]["held_for_update"])
+            self.assertEqual(state["messages"][-1]["body"], "I’ve saved that.")
+            pause = client.post(f"/api/rooms/{room['id']}/silence", json={"after_position": state["messages"][-1]["position"]})
+            self.assertEqual(pause.json(), state)
             event_id = str(uuid4())
             state = self.say(client, room, "I checked the deploy and I'm waiting on staging credentials.",
                              event_id=event_id)
             self.assertEqual(state["standup"]["remaining"], ["Lee"])
+            self.assertNotIn("held_for_update", state["standup"])
             self.assertEqual(state["messages"][-1]["body"], "Lee, you’re up.")
             self.assertIn({"event_id": event_id, "kind": "blocker", "body": "waiting on staging credentials"},
                           state["notes"])
             self.assertEqual(model.reply_structured.call_count, 2)
+
+    def test_meeting_speech_starts_before_generation_finishes_and_saves_the_reply(self):
+        first_clip = Event()
+        model = ScriptedModel("addressed", tool_call("speak_to_meeting"), "addressed",
+                              tool_call("save_meeting_note", kind="blocker", body="Staging access"), "Saved.")
+
+        def stream(*_):
+            yield '{"sentences":["Check staging first."'
+            self.assertTrue(first_clip.wait(5), "Synthesis must start before the model finishes")
+            yield ',"Then verify the rollback plan."]}'
+
+        def speech(text):
+            if text == "Check staging first.":
+                first_clip.set()
+            return BytesIO(b"fake MP3")
+
+        model.stream_structured = stream
+        with self.client(model, speech=speech) as client:
+            room = client.post("/api/rooms").json()
+            path = f"/api/rooms/{room['id']}"
+            person = room["participants"][0]["id"]
+            request = {"participant_id": person, "event_id": str(uuid4()), "text": "Sabha, what should we check?"}
+            result = client.post(path + "/messages", json=request, headers={"Accept": "application/x-ndjson"})
+            events = [json.loads(line) for line in result.iter_lines()]
+            self.assertEqual(sum(event["type"] == "audio" for event in events), 2)
+            reply = next(event for event in events if event["type"] == "reply")
+            self.assertTrue(reply["streamed"])
+            self.assertEqual(reply["reply"]["room"]["messages"][-1]["body"], "Check staging first. Then verify the rollback plan.")
+            self.assertEqual(client.post(path + "/messages", json=request).json(), reply["reply"]["room"])
+            recorded = self.say(client, room, "Sabha, please note that staging access is blocked.")
+            self.assertEqual(recorded["notes"][-1]["body"], "Staging access")
+
+    def test_note_and_current_speaker_survive_an_upstream_confirmation_failure(self):
+        def provider_failure(messages, tools):
+            raise HTTPError("https://provider.example.test", 503, "Unavailable", {}, None)
+
+        model = ScriptedModel("addressed", tool_call("save_meeting_note", kind="blocker", body="Staging access"),
+                              provider_failure)
+        with self.client(model) as client:
+            room = client.post("/api/rooms").json()
+            client.post(f"/api/rooms/{room['id']}/start", json={"mode": "facilitator", "present_ids": [
+                person["id"] for person in room["participants"]],
+            }).raise_for_status()
+            state = self.say(client, room, "Sabha, please note that staging access is blocked.")
+            self.assertEqual(state["notes"][-1]["body"], "Staging access")
+            self.assertEqual(state["messages"][-1]["body"], "I’ve saved that.")
+            self.assertEqual(state["standup"]["remaining"], ["Priya", "Lee"])
+            self.assertTrue(state["standup"]["held_for_update"])
 
     def test_long_wav_is_transcribed_in_parts_but_recorded_as_one_turn(self):
         data = BytesIO()

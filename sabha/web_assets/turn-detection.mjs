@@ -5,11 +5,12 @@ const PROBE_WINDOW_FRAMES = 8000 / FRAME_MS;
 const TAIL_FRAMES = 4;
 
 export class SpeechTurns {
-  constructor({ onStart, onTurn, isComplete, onDetectionError }) {
+  constructor({ onStart, onTurn, isComplete, onDetectionError, onsetFrames }) {
     this.onStart = onStart;
     this.onTurn = onTurn;
     this.isComplete = isComplete;
     this.onDetectionError = onDetectionError;
+    this.onsetFrames = onsetFrames;
     this.reset();
   }
 
@@ -32,7 +33,7 @@ export class SpeechTurns {
       this.leadIn.push(frame);
       if (this.leadIn.length > 8) this.leadIn.shift();
       this.onset = voiced ? this.onset + 1 : 0;
-      if (this.onset < 4) return;
+      if (this.onset < (this.onsetFrames?.() ?? 4)) return;
       this.frames = this.leadIn;
       this.active = true;
       this.lastVoiced = performance.now();

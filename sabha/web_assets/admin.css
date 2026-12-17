@@ -102,7 +102,7 @@ select {
   border-radius: 1.9rem;
   background: var(--rail);
   color: var(--rail-ink);
-  box-shadow: 0 12px 28px #18162130, inset 0 1px #ffffff12;
+  box-shadow: var(--shadow);
 }
 .sidebar :focus-visible { outline-color: var(--signature-focus); }
 .sidebar-header { display: flex; align-items: center; justify-content: space-between; gap: .35rem; }

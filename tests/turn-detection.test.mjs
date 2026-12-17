@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { setImmediate } from "node:timers/promises";
+import { ReplyPlayback } from "../sabha/web_assets/reply-playback.mjs";
 import { SILENCE_MS, SpeechTurns, speechWav } from "../sabha/web_assets/turn-detection.mjs";
 
 const quiet = new Float32Array(640);
@@ -101,4 +103,65 @@ test("a delayed completion cannot cut off resumed speech and the candidate is bo
   feed(detector, quiet, quietFrames);
   assert.equal(clips.length, 1);
   assert.equal(clips[0].filter(frame => frame === voice).length, 304);
+});
+
+test("spoken sentences play in order and an interruption discards queued audio", async () => {
+  const played = [];
+  let active;
+  let output;
+  let cancelled = false;
+  const playback = new ReplyPlayback(() => {});
+  playback.context = {
+    state: "running",
+    destination: {},
+    async decodeAudioData(bytes) { return new Uint8Array(bytes)[0]; },
+    createBufferSource() {
+      return Object.assign(new EventTarget(), {
+        connect() {},
+        disconnect() {},
+        start() { played.push(this.buffer); active = this; },
+        stop() { this.dispatchEvent(new Event("ended")); },
+      });
+    },
+  };
+  const stream = new ReadableStream({
+    start(controller) { output = controller; },
+    cancel() { cancelled = true; },
+  });
+  const playing = playback.playClips(stream);
+  output.enqueue(Uint8Array.of(1));
+  await setImmediate();
+  assert.deepEqual(played, [1]);
+
+  output.enqueue(Uint8Array.of(2));
+  await setImmediate();
+  assert.deepEqual(played, [1]);
+  active.dispatchEvent(new Event("ended"));
+  await setImmediate();
+  assert.deepEqual(played, [1, 2]);
+
+  output.enqueue(Uint8Array.of(3));
+  playback.stop();
+  assert.equal(await playing, false);
+  assert.equal(cancelled, true);
+  assert.deepEqual(played, [1, 2]);
+});
+
+test("speech onset can stop an assistant reply after two voiced frames", () => {
+  let detections = 0;
+  let playing = true;
+  const detector = new SpeechTurns({
+    onsetFrames: () => playing ? 2 : 4,
+    onStart() { detections++; playing = false; },
+    onTurn() {},
+  });
+  feed(detector, voice, 1);
+  assert.equal(detections, 0);
+  feed(detector, voice, 1);
+  assert.equal(detections, 1);
+  detector.reset();
+  feed(detector, voice, 3);
+  assert.equal(detections, 1);
+  feed(detector, voice, 1);
+  assert.equal(detections, 2);
 });

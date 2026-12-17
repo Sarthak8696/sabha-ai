@@ -72,7 +72,16 @@ export function setupDemoVoice({ mic, label = mic.querySelector("span"), status,
       while (!current.signal.aborted && queue.length) {
         const { audio, onset } = queue.shift();
         try {
-          const { replyAudioUrl } = await onTurn(audio, current.signal);
+          const { replyAudioUrl } = await onTurn(audio, current.signal, clips => {
+            if (current.signal.aborted || onset !== speechVersion) {
+              void clips.cancel().catch(() => {});
+              return;
+            }
+            void playback.playClips(clips).catch(error => {
+              void clips.cancel().catch(() => {});
+              if (!current.signal.aborted && onset === speechVersion) onError?.(error);
+            });
+          });
           if (!current.signal.aborted && onset === speechVersion) void play(replyAudioUrl);
         } catch (error) {
           if (!current.signal.aborted) onError?.(error);

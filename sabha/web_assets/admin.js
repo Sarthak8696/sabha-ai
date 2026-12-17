@@ -15,7 +15,8 @@ const signInError = byId("sign-in-error");
 const demo = document.documentElement.dataset.demo === "true";
 const navigation = [...document.querySelectorAll("[data-panel]")].filter(link => demo
   ? ["overview", "meetings", "ask"].includes(link.dataset.panel) : link.dataset.panel !== "ask");
-let demoId = new URLSearchParams(location.search).get("run");
+const requestedDemo = new URLSearchParams(location.search).get("run");
+let demoId = requestedDemo;
 const providerNames = new Map([["sarvam", "Sarvam"], ["openai", "OpenAI"], ["elevenlabs", "ElevenLabs"]]);
 const connectorMarks = new Map([["jira", "J"], ["mcp", "M"], ["brave", "B"]]);
 let workspaces = [];
@@ -222,15 +223,29 @@ async function loadSession() {
     if (new URLSearchParams(location.search).has("ticket") && ["", "#overview"].includes(location.hash)) {
       history.replaceState(null, "", "#tickets");
     }
+    let workspace;
+    if (!demoId) {
+      try { demoId = localStorage.getItem("sabhaDemoRun"); } catch { /* Storage may be restricted. */ }
+      if (demoId) {
+        try { workspace = await request(""); }
+        catch (error) {
+          if (error.status !== 404 && error.status !== 422) throw error;
+          demoId = null;
+        }
+      }
+    }
     if (!demoId) {
       const response = await fetch("/api/demos", { method: "POST" });
       if (!response.ok) throw new Error("Couldn’t start this demo workspace. Reload to try again.");
       demoId = (await response.json()).id;
-      const url = new URL(location.href);
-      url.searchParams.set("run", demoId);
-      history.replaceState(null, "", url);
     }
-    const workspace = await request("");
+    workspace ??= await request("");
+    const url = new URL(location.href);
+    url.searchParams.set("run", demoId);
+    history.replaceState(null, "", url);
+    try {
+      if (!requestedDemo || !localStorage.getItem("sabhaDemoRun")) localStorage.setItem("sabhaDemoRun", demoId);
+    } catch { /* Storage may be restricted. */ }
     workspaces = [workspace];
     workspacePicker.replaceChildren(new Option(workspace.name, workspace.id));
     current = { settings: workspace.settings, connectors: [] };
@@ -242,6 +257,7 @@ async function loadSession() {
     byId("sign-in").hidden = true;
     byId("console").hidden = false;
     showPanel();
+    await questions.loadHistory();
     void questions.checkAvailability();
     return;
   }

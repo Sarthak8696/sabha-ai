@@ -62,23 +62,9 @@ export class ReplyPlayback {
     this.onChange();
   }
 
-  async play(url, timing, onStart) {
-    this.stop();
-    if (this.context?.state !== "running") {
-      throw new Error("Audio is blocked. Select Play last reply to enable sound.");
-    }
-    const request = new AbortController();
-    this.request = request;
-    this.onChange();
-    const started = () => {
-      if (request.signal.aborted) return;
-      this.started = true;
-      if (timing) timing.audioStarted = performance.now();
-      onStart?.();
-      this.onChange();
-    };
-    try {
-      const response = await fetch(url, { signal: request.signal });
+  play(url, timing, onStart) {
+    return this.playReply(async (signal, started) => {
+      const response = await fetch(url, { signal });
       if (!response.ok) {
         const { detail } = await response.json().catch(() => ({}));
         throw new Error(typeof detail === "string" ? detail : "Couldn’t load the spoken reply.");
@@ -86,10 +72,58 @@ export class ReplyPlayback {
       if (timing) timing.ttsServer = response.headers.get("Server-Timing");
       const type = response.headers.get("Content-Type");
       if (response.body && type && globalThis.MediaSource?.isTypeSupported(type)) {
-        await this.playStream(response.body, type, request.signal, started);
+        await this.playStream(response.body, type, signal, started);
       } else {
-        await this.playClip(response, request.signal, started);
+        await this.playClip(response, signal, started);
       }
+    }, timing, onStart);
+  }
+
+  playClips(stream, timing, onStart) {
+    return this.playReply(async (signal, started) => {
+      const reader = stream.getReader();
+      const cancel = () => { void reader.cancel().catch(() => {}); };
+      signal.addEventListener("abort", cancel, { once: true });
+      try {
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) return;
+          await this.playClip(new Response(value), signal, started);
+          if (!signal.aborted) {
+            this.started = false;
+            this.onChange();
+          }
+        }
+      } finally {
+        signal.removeEventListener("abort", cancel);
+        cancel();
+        reader.releaseLock();
+      }
+    }, timing, onStart);
+  }
+
+  async playReply(run, timing, onStart) {
+    this.stop();
+    if (this.context?.state !== "running") {
+      throw new Error("Audio is blocked. Select Play last reply to enable sound.");
+    }
+    const request = new AbortController();
+    this.request = request;
+    this.onChange();
+    let first = true;
+    const started = () => {
+      if (request.signal.aborted) return;
+      this.started = true;
+      if (first) {
+        first = false;
+        if (timing) timing.audioStarted = performance.now();
+        onStart?.();
+      }
+      this.onChange();
+    };
+    try {
+      await run(request.signal, started);
+      request.signal.throwIfAborted();
       return true;
     } catch (error) {
       if (request.signal.aborted) return false;

@@ -7,19 +7,21 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 
-# Each expected phrase is paired with the tickets required to support the answer.
+# Check the recorded facts and required citations instead of one wording for the verification step.
 BEFORE = (
     ("What’s the status of the Checkout rollout?", ("blocked", "staging access"), ("REL-218",)),
     ("What is blocking the Payments smoke test?", ("blocked", "security sign-off"), ("PAY-104",)),
 )
 AFTER = (
     ("What should the team do next on Checkout rollout now?",
-     ("ready to verify", "staging verification", "unconfirmed"), ("REL-218",)),
-    ("Has Checkout shipped, or did we only clear a dependency?", ("unconfirmed",), ("REL-218",)),
+     ("ready to verify", "staging", "verification", "unconfirmed"), ("REL-218",)),
+    ("Has Checkout shipped, or did we only clear a dependency?",
+     ("the outcome for checkout rollout is still unconfirmed", "staging access as resolved"), ("REL-218", "PLAT-71")),
     ("Compare Checkout and Payments. What can move now, and what is still blocked?",
      ("checkout", "ready to verify", "payments", "security sign-off"), ("REL-218", "PAY-104")),
     ("Who owns the support handoff?", ("lee", "support handoff"), ("SUP-19",)),
-    ("Can you confirm the Checkout rollout outcome and when it shipped?", ("unconfirmed",), ("REL-218",)),
+    ("Can you confirm the Checkout rollout outcome and when it shipped?",
+     ("the outcome for checkout rollout is still unconfirmed",), ("REL-218",)),
 )
 
 

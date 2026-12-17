@@ -2,11 +2,11 @@
   const storageKey = "sabhaAdminAppearance";
   const sidebarKey = "sabhaAdminSidebar";
   const preference = window.matchMedia("(prefers-color-scheme: dark)");
-  let selected = "system";
+  let selected = "light";
   let expanded = false;
   try {
     const saved = localStorage.getItem(storageKey);
-    if (saved === "light" || saved === "dark") selected = saved;
+    if (saved === "light" || saved === "dark" || saved === "system") selected = saved;
     expanded = localStorage.getItem(sidebarKey) === "expanded";
   } catch {
     // A restricted browser can still apply the theme for the current page.

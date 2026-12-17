@@ -3,26 +3,20 @@
   grid-template-columns: minmax(0, 1fr) minmax(15rem, .52fr);
   align-items: center;
   gap: 1rem 2rem;
-  margin-block-end: 1.15rem;
-  padding: clamp(1.25rem, 2.8vw, 2.35rem);
-  border: 1px solid var(--border);
-  border-radius: clamp(1.4rem, 2.5vw, 2rem);
-  background: var(--paper);
+  margin-block-end: .6rem;
+  padding: clamp(1.25rem, 2.8vw, 2.35rem) 0;
 }
 .overview-label {
   margin-block-end: .65rem;
-  color: var(--muted);
-  font-size: .76rem;
+  color: var(--accent);
+  font-size: .83rem;
   font-weight: 680;
-  letter-spacing: .14em;
-  text-transform: uppercase;
 }
 .overview-heading h1 {
   font-size: clamp(2.15rem, 4.25vw, 4.3rem);
   font-weight: 650;
   line-height: 1.02;
   letter-spacing: -.045em;
-  text-wrap: balance;
 }
 .overview-heading h1 span { white-space: nowrap; }
 .overview-heading .toolbar-actions { flex-wrap: wrap; margin-block-start: 1.1rem; }
@@ -41,29 +35,23 @@ body[data-admin-panel="overview"] :is(.toolbar-workspace, .toolbar-section) { di
 .dashboard-nav {
   display: flex;
   flex-wrap: wrap;
-  gap: .25rem;
-  width: fit-content;
-  max-width: 100%;
+  gap: .3rem;
   margin-block-end: 1.2rem;
-  padding: .3rem;
-  border: 1px solid var(--border);
-  border-radius: 1.45rem;
-  background: var(--inset);
+  border-block-end: 1px solid var(--border);
 }
 .dashboard-nav a {
   display: inline-flex;
   align-items: center;
   min-height: 2.75rem;
   padding: .45rem clamp(.6rem, 1.6vw, 1.15rem);
-  border: 1px solid transparent;
-  border-radius: 1.1rem;
+  border-block-end: 2px solid transparent;
   color: var(--muted);
   font-size: .9rem;
   font-weight: 650;
   text-decoration: none;
 }
-.dashboard-nav a:hover { color: var(--ink); background: var(--field); }
-.dashboard-nav a[aria-current] { border-color: var(--border); background: var(--paper); color: var(--ink); }
+.dashboard-nav a:hover { color: var(--ink); border-color: var(--control-border); }
+.dashboard-nav a[aria-current] { color: var(--accent); border-color: var(--accent); }
 
 .overview-priority, .overview-detail, .dashboard-detail-grid {
   display: grid;
@@ -129,10 +117,8 @@ body[data-admin-panel="overview"] :is(.toolbar-workspace, .toolbar-section) { di
 .attention-copy .text-action { min-height: 2.75rem; margin-block-end: -.3rem; }
 
 .blocker-summary {
-  --resolved-mark: var(--control-border);
-  padding: clamp(.8rem, 2vw, 1.4rem);
-  border-radius: 1.35rem;
-  background: var(--metric-surface);
+  padding-inline-start: clamp(1.1rem, 2.5vw, 2.35rem);
+  border-inline-start: 1px solid var(--border);
 }
 .blocker-summary h2 { font-size: 1.05rem; }
 .blocker-breakdown { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: clamp(.65rem, 2vw, 1.5rem); min-height: 7.3rem; }
@@ -142,7 +128,7 @@ body[data-admin-panel="overview"] :is(.toolbar-workspace, .toolbar-section) { di
   width: clamp(5rem, 7.5vw, 6.55rem);
   aspect-ratio: 1;
   border-radius: 50%;
-  background: conic-gradient(var(--metric-ring) 0 var(--open-share, 0%), var(--resolved-mark) var(--open-share, 0%) 100%);
+  background: conic-gradient(var(--metric-ring) 0 var(--open-share, 0%), var(--metric-secondary) var(--open-share, 0%) 100%);
 }
 .blocker-ring[data-empty="true"] { background: var(--border); }
 .blocker-ring > div {
@@ -152,7 +138,7 @@ body[data-admin-panel="overview"] :is(.toolbar-workspace, .toolbar-section) { di
   width: 86%;
   aspect-ratio: 1;
   border-radius: 50%;
-  background: var(--metric-surface);
+  background: var(--canvas);
 }
 .blocker-ring strong { font: 690 clamp(1.9rem, 4vw, 2.8rem)/.94 var(--display-font); font-variant-numeric: tabular-nums; }
 .blocker-ring span { color: var(--muted); font-size: .73rem; }
@@ -160,14 +146,12 @@ body[data-admin-panel="overview"] :is(.toolbar-workspace, .toolbar-section) { di
 .blocker-legend dt { display: flex; align-items: center; gap: .4rem; font-size: .85rem; }
 .blocker-legend dd { font: 700 1.15rem/1 var(--display-font); font-variant-numeric: tabular-nums; }
 .status-dot { flex: none; width: .52rem; height: .52rem; border-radius: 50%; background: var(--metric-ring); }
-.status-dot.resolved-dot { background: var(--resolved-mark); }
+.status-dot.resolved-dot { background: var(--metric-secondary); }
 
 #overview-graph {
   padding: .35rem .6rem;
   border-radius: .9rem;
-  background-color: var(--inset);
-  background-image: radial-gradient(color-mix(in srgb, var(--accent) 16%, transparent) .65px, transparent .65px);
-  background-size: 12px 12px;
+  background-color: var(--selected);
 }
 .overview-edge {
   display: grid;
@@ -190,7 +174,7 @@ body[data-admin-panel="overview"] :is(.toolbar-workspace, .toolbar-section) { di
 }
 .edge-destination .text-action { border-style: dashed; }
 .edge-destination small { display: block; padding-inline-start: .6rem; color: var(--muted); }
-.edge-relation { display: grid; gap: .13rem; align-items: center; background: var(--inset); color: var(--muted); font-size: .73rem; text-align: center; }
+.edge-relation { display: grid; gap: .13rem; align-items: center; color: var(--accent); font-size: .73rem; text-align: center; }
 .edge-relation::after { content: "⟶"; color: var(--accent); font-size: 1.35rem; line-height: .7; }
 .note-preview { background: var(--paper); }
 .overview-note { margin-block: .65rem; padding-inline-start: .85rem; border-inline-start: 2px solid var(--control-border); }
@@ -238,13 +222,12 @@ body[data-admin-panel="overview"] :is(.toolbar-workspace, .toolbar-section) { di
   .overview-heading, .overview-priority, .overview-detail { grid-template-columns: minmax(0, 1fr); }
   .overview-heading h1 { max-width: none; }
   .overview-heading .toolbar-actions { margin-block-start: 1rem; }
-  .blocker-summary { max-width: 34rem; }
+  .blocker-summary { max-width: 34rem; padding: .85rem 0 0; border: 0; border-block-start: 1px solid var(--border); }
   .blocker-breakdown { min-height: 6.7rem; }
 }
 @media (max-width: 480px) {
   .dashboard-nav { gap: 0; }
   .dashboard-nav a { padding-inline: .47rem; font-size: .81rem; }
-  .overview-heading { padding: 1rem; }
   .overview-edge { gap: .3rem; }
   .overview-edge .text-action { padding-inline: .4rem; }
   .dashboard-detail-grid .dashboard-entry, .dashboard-ticket { grid-template-columns: minmax(0, 1fr); }

@@ -67,8 +67,7 @@ def create_demo_app(store=None, poll_seconds=0.3, *, voice_enabled=None, model=c
             Path(store.sqlite_path).parent.mkdir(parents=True, exist_ok=True)
         store.initialize()
         DemoRecords.initialize(store)
-        if voice_enabled:
-            initialize_demo_voice(store)
+        initialize_demo_voice(store)
         worker = asyncio.create_task(run_worker())
         warmup = asyncio.create_task(warm_turn_detector()) if voice_enabled and score_turn is end_of_turn else None
         try:
@@ -104,7 +103,13 @@ def create_demo_app(store=None, poll_seconds=0.3, *, voice_enabled=None, model=c
     @app.get("/")
     def index(request: Request):
         if "room" in request.query_params:
-            return FileResponse(ASSETS / "index.html", headers={"Cache-Control": "no-store"})
+            html = (ASSETS / "index.html").read_text(encoding="utf-8")
+            room_stylesheet = '<link rel="stylesheet" href="/assets/room.css">'
+            return HTMLResponse(html.replace(
+                room_stylesheet,
+                '<link rel="stylesheet" href="/assets/demo-theme.css">\n  ' + room_stylesheet,
+                1,
+            ), headers={"Cache-Control": "no-store"})
         if "view" in request.query_params:
             return FileResponse(ASSETS / "demo.html", headers={"Cache-Control": "no-store"})
         return RedirectResponse("/admin")
@@ -163,8 +168,18 @@ def create_demo_app(store=None, poll_seconds=0.3, *, voice_enabled=None, model=c
             with store.turn(room_id) as room:
                 _reserve_provider_starts(room, daily_limit, units)
 
+    def reserve_room_voice(room):
+        try:
+            _reserve_provider_starts(room, daily_limit, 1)
+        except HTTPException as error:
+            if error.status_code == 429:
+                return False
+            raise
+        return True
+
     app.mount("/", create_app(store, model=model, transcribe=None if transcribe is configured_transcriber else transcribe,
-                              speech=speech, score_turn=score_turn, followup_delay=0, demo_access=room_access))
+                              speech=speech, score_turn=score_turn, followup_delay=0, demo_access=room_access,
+                              reserve_voice=reserve_room_voice))
     return app
 
 

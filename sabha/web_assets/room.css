@@ -157,9 +157,9 @@ h1 {
   margin: 1rem 0;
 }
 #participants li {
-  --tile: #343544;
-  --avatar: #c9cade;
-  --avatar-text: #32344b;
+  --tile: #303236;
+  --avatar: #d1d4d9;
+  --avatar-text: #303238;
   position: relative;
   display: grid;
   place-items: center;
@@ -169,12 +169,13 @@ h1 {
   border-radius: var(--surface-radius);
   background: var(--tile);
 }
-#participants li:not([data-agent="true"]):nth-child(even) { --tile: #383338; --avatar: #e2d4c5; --avatar-text: #493839; }
+#participants li:not([data-agent="true"]):nth-child(even) { --tile: #363431; --avatar: #e2d4c5; --avatar-text: #493f37; }
 #participants li[data-agent="true"] {
   --tile: var(--signal-surface);
   grid-column: 1;
   grid-row: 1 / span 2;
-  background: repeating-radial-gradient(circle at 50% 44%, transparent 0 2.4rem, #ded1ef24 2.43rem 2.47rem), var(--tile);
+  background: repeating-radial-gradient(circle at 50% 44%, transparent 0 2.4rem,
+    color-mix(in srgb, var(--signature) 14%, transparent) 2.43rem 2.47rem), var(--tile);
 }
 #participants li[data-active="true"] { border-color: var(--control-border); }
 #participants li[data-speaking="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 2px var(--accent); }

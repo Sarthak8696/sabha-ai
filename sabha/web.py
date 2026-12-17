@@ -34,6 +34,7 @@ from sabha.providers.turn import MAX_PROBE_BYTES, end_of_turn, read_probe
 from sabha.storage.control_plane import PostgresControlPlane
 from sabha.storage.followups import delivered_followups
 from sabha.storage.rooms import RoomNotFound, RoomStore
+from sabha.voice_stream import LIVE_REPLY_TYPE, stream_room_reply
 
 
 ASSETS = Path(__file__).with_name("web_assets")
@@ -133,7 +134,7 @@ def configured_speech(text):
 def create_app(store=None, model: Callable[[], Model] = configured_model,
                transcribe=None, speech=configured_speech, score_turn=end_of_turn,
                control=None, allow_local_admin=None, *, followup_delay=None,
-               followup_poll=1, followup_clock=utc_now, demo_access=None):
+               followup_poll=1, followup_clock=utc_now, demo_access=None, reserve_voice=None):
     if store is None:
         directory = Path(os.getenv("SABHA_DATA_DIR", ".sabha"))
         store = RoomStore(directory / "rooms.sqlite3", os.getenv("SABHA_ROOMS_DSN"))
@@ -195,6 +196,26 @@ def create_app(store=None, model: Callable[[], Model] = configured_model,
     def room_response(snapshot):
         return {**snapshot, "followups_enabled": worker is not None}
 
+    def stream_turn(room_id, participant_id, event_id, text, source, timings=None):
+        timings = timings if timings is not None else {}
+
+        def process(emit, cancelled):
+            started = perf_counter()
+            try:
+                snapshot = record_turn(store, model, room_id, participant_id, event_id, text, source,
+                                       timings=timings, enqueue_extraction=enqueue_extraction, on_sentence=emit,
+                                       reserve_voice=reserve_voice, cancelled=cancelled)
+            except InvalidTurn as error:
+                raise HTTPException(422, str(error)) from error
+            except ParticipantNotFound as error:
+                raise HTTPException(404, str(error)) from error
+            except TurnProcessingError as error:
+                raise HTTPException(502, str(error)) from error
+            timings["meeting"] = perf_counter() - started
+            return {"room": room_response(snapshot), "server_timing": server_timing(timings)}
+
+        return stream_room_reply(process, speech, initial=text.strip())
+
     @app.exception_handler(RoomNotFound)
     async def room_not_found(_, __):
         return JSONResponse({"detail": "Room not found."}, status_code=404)
@@ -234,7 +255,9 @@ def create_app(store=None, model: Callable[[], Model] = configured_model,
             return {"followups": delivered_followups(room), "notes": room.notes()}
 
     @app.post("/api/rooms/{room_id}/messages", dependencies=scoped_room)
-    def post_message(room_id: UUID, turn: ChatTurn):
+    def post_message(room_id: UUID, turn: ChatTurn, request: Request):
+        if request.headers.get("Accept") == LIVE_REPLY_TYPE:
+            return stream_turn(str(room_id), str(turn.participant_id), str(turn.event_id), turn.text, "chat")
         return room_response(record_turn(store, model, str(room_id), str(turn.participant_id),
                                          str(turn.event_id), turn.text, "chat", enqueue_extraction=enqueue_extraction))
 
@@ -329,6 +352,8 @@ def create_app(store=None, model: Callable[[], Model] = configured_model,
             except (URLError, TimeoutError) as error:
                 raise HTTPException(502, "Transcription failed. Try recording again or type your update.") from error
             timings = {"transcribe": perf_counter() - started}
+        if request.headers.get("Accept") == LIVE_REPLY_TYPE:
+            return stream_turn(str(room_id), str(participant_id), str(event_id), text, "microphone", timings)
         started = perf_counter()
         snapshot = await run_in_threadpool(record_turn, store, model, str(room_id), str(participant_id),
                                            str(event_id), text, "microphone", timings=timings,
