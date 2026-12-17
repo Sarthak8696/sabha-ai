@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
-  EXAMPLE_REQUEST, STEPS, advance, currentStep, dismiss, onPage, onSignals, position, signalsFor, startOn,
+  EXAMPLE_REQUEST, STEPS, advance, currentStep, dismiss, forCall, onPage, onSignals, position, signalsFor, startOn,
 } from "../sabha/web_assets/tour-flow.mjs";
 
 const ids = state => state.step;
@@ -114,4 +114,24 @@ test("steps that point into the sidebar say how to reach it when the sidebar is 
     assert.equal(step.fallback?.target, "#menu-toggle", `${step.id} falls back to the menu button`);
     assert.match(step.fallback.hint, /^Open the menu, then select /);
   }
+});
+
+test("in a live call the room steps point at the mic and the Chat button, and nothing else about the flow changes", () => {
+  const roomSteps = STEPS.filter(step => step.page === "room");
+  const changed = roomSteps.filter(step => step.live).map(step => step.id);
+  assert.deepEqual(changed, ["start-meeting", "your-update", "create-ticket", "ticket-card"]);
+  for (const id of changed) {
+    const typed = STEPS.find(step => step.id === id);
+    const live = forCall(typed, true);
+    assert.equal(live.id, typed.id);
+    assert.equal(live.advanceOn, typed.advanceOn, `${id} still finishes on the same thing the visitor does`);
+    assert.notEqual(live.target, typed.target, `${id} points somewhere else in a live call`);
+    assert.ok(!live.target.includes("#composer") && !live.target.includes("#transcript"), `${id} does not point into the closed Chat panel`);
+    assert.equal(forCall(typed, false), typed);
+  }
+  const ask = forCall(STEPS.find(step => step.id === "create-ticket"), true);
+  assert.equal(ask.example, undefined);                                // there is no box to type into
+  assert.ok(ask.body.includes(EXAMPLE_REQUEST), "the live step says the sentence to say");
+  assert.equal(forCall(STEPS.find(step => step.id === "welcome"), true).title, "Welcome to Sabha AI");
+  assert.equal(forCall(null, true), null);
 });

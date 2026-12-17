@@ -190,6 +190,13 @@ class RoomTransaction:
             ).fetchall()[::-1]
         return [dict(zip(fields.split(", "), row)) for row in rows]
 
+    def last_utterance(self):
+        """The latest thing a person or a simulated teammate said, which is what a tool call on a live call is about."""
+        row = self.execute(f"SELECT id, participant_id, speaker, body FROM {self.messages} "
+                           "WHERE room_id = ? AND participant_id IS NOT NULL ORDER BY position DESC LIMIT 1",
+                           (self.room_id,)).fetchone()
+        return dict(zip(("id", "participant_id", "speaker", "body"), row)) if row else None
+
     def has_message(self, event_id):
         return self.execute(f"SELECT 1 FROM {self.messages} WHERE room_id = ? AND id = ?",
                             (self.room_id, event_id)).fetchone() is not None

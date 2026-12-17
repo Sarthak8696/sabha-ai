@@ -3,6 +3,7 @@ import { ReplyPlayback } from "./reply-playback.mjs";
 import { LIVE_REPLY_TYPE, voiceEvents } from "./live-voice.mjs";
 import { brandGlyph, brandKinds } from "./brand-glyph.js";
 import { nextTeammateTurn, placeActions, spokenSince, trackerName } from "./room-logic.mjs";
+import { createRoomLive } from "./room-live.mjs";
 import { initTour } from "./tour.js";
 
 const element = id => document.getElementById(id);
@@ -23,6 +24,12 @@ const followupTab = element("followups-tab");
 const actionsTab = element("actions-tab");
 const panelTabs = [element("transcript-tab"), element("notes-tab"), actionsTab, followupTab, element("people-tab")];
 const TEAMMATE_PAUSE_MS = 900;
+const LIVE_SILENCE_MS = 12000;   // on a live call a person gets longer to think before the round moves on
+const ENDED = {
+  time: "That call reached its time limit. Tap the mic to rejoin.",
+  lost: "The call lost its connection. Tap the mic to rejoin.",
+};
+const ACTIVITY = { idle: "Listening", listening: "Hearing you", thinking: "Sabha AI is thinking", speaking: "Sabha AI speaking" };
 const parameters = new URLSearchParams(location.search);
 const voiceTiming = parameters.get("voiceTiming") === "1";
 const workspaceRoom = parameters.get("room");
@@ -33,7 +40,21 @@ if (workspaceRoom) {
   element("admin-link-label").textContent = "Meeting library";
 }
 if (demoRun) element("speaker-controls").hidden = true;
-const tour = demoRun ? initTour("room", { mount: document.querySelector(".top-actions") }) : null;
+// Whether this room can be a live voice call: only a demo run, and only where the server and the browser both can.
+const liveSupport = demoRun
+  ? fetch("/api/demo/realtime").then(response => (response.ok ? response.json() : {}))
+    .then(result => Boolean(result.available && window.RTCPeerConnection && navigator.mediaDevices?.getUserMedia), () => false)
+  : Promise.resolve(false);
+let tour = null;
+let liveUi = false;
+let live = null;
+let liveStarting = false;
+let teammateSpeaking;
+// In the call layout the standup is run by the call. The typed route (Start in chat, or a typed message with no
+// call) is a choice the visitor makes, and only then do the teammates take their turns through the server.
+let typedRoute = Boolean(demoRun) && sessionStorage.getItem(`sabhaTypedRoute:${demoRun}`) === "1";
+let refreshing = false;
+let refreshAgain = false;
 let room;
 let followupsEnabled = false;
 let refreshingFollowups = false;
@@ -45,7 +66,7 @@ let activeSpeaker;
 const audioQueue = [];
 let draining = false;
 let pending;
-let spokenReplies = sessionStorage.getItem("sabhaSpokenReplies") !== "off";
+let spokenReplies = sessionStorage.getItem("sabhaSpokenReplies") !== "off";   // off for a live call: Sabha is on the call
 let attendance = new Set();
 let silenceTimer;
 let speechOnset = 0;
@@ -87,26 +108,46 @@ async function api(path, options, timing) {
   return (await roomFetch(path, options, timing)).json();
 }
 
+const inCall = () => Boolean(live?.active);
+function chooseTypedRoute(on) {
+  typedRoute = on;
+  if (demoRun) sessionStorage.setItem(`sabhaTypedRoute:${demoRun}`, on ? "1" : "0");
+}
+// The live call is used when the room can have one and the meeting is run by Sabha AI. Transcribe mode keeps the
+// chain microphone, because Sabha AI stays silent there.
+const useLive = () => liveUi && mode.value === "facilitator";
+
 function controls() {
   const sending = busy || draining || audioQueue.length > 0;
   const transcribing = room?.meeting?.mode === "transcribe";
-  const joined = !leftRoom && Boolean(microphone || room?.meeting || room?.standup?.active);
+  const joined = !leftRoom && Boolean(microphone || inCall() || room?.meeting || room?.standup?.active);
   const unjoined = needsJoin();
   element("join-form").hidden = !unjoined || !room;
   element("send").disabled = sending || !room || leftRoom || Boolean(activeSpeaker) || unjoined;
   message.disabled = !room || leftRoom || unjoined;
   element("new-room").disabled = sending || joining || Boolean(activeSpeaker);
   speaker.disabled = joining || !room || leftRoom || Boolean(activeSpeaker);
-  mic.disabled = joining || !room || unjoined || !navigator.mediaDevices?.getUserMedia || !window.AudioWorkletNode
-    || (!room.meeting && !microphone && attendance.size === 0);
-  element("mic-label").textContent = microphone ? "Mute mic" : joined ? "Unmute mic" : "Join with mic";
-  mic.setAttribute("aria-pressed", String(Boolean(microphone)));
-  element("mic-state").textContent = playback.playing ? "Sabha AI speaking" : activeSpeaker ? "Hearing you"
-    : playback.active ? "Preparing speech" : microphone ? "Listening" : "Mic off";
-  element("mic-state").dataset.live = String(Boolean(microphone));
+  const calling = useLive() || inCall();
+  const listening = calling ? inCall() && !live.muted : Boolean(microphone);
+  mic.disabled = joining || liveStarting || !room || unjoined || !navigator.mediaDevices?.getUserMedia
+    || (!calling && !window.AudioWorkletNode) || (!room.meeting && !microphone && !inCall() && attendance.size === 0);
+  element("mic-label").textContent = calling ? (inCall() ? (live.muted ? "Unmute" : "Mute") : "Join with mic")
+    : microphone ? "Mute mic" : joined ? "Unmute mic" : "Join with mic";
+  const micIcon = `/assets/icons.svg#${calling && inCall() && live.muted ? "mic-off" : "mic"}`;
+  if (element("mic-symbol").getAttribute("href") !== micIcon) element("mic-symbol").setAttribute("href", micIcon);
+  mic.setAttribute("aria-pressed", String(listening));
+  mic.dataset.muted = String(calling && inCall() && live.muted);
+  element("mic-state").textContent = playback.playing ? "Sabha AI speaking"
+    : calling ? (liveStarting ? "Connecting…" : !inCall() ? "Mic off" : live.muted ? "Muted" : ACTIVITY[live.activity])
+    : activeSpeaker ? "Hearing you" : playback.active ? "Preparing speech" : microphone ? "Listening" : "Mic off";
+  element("mic-state").dataset.live = String(listening);
   element("room-status").textContent = leftRoom ? "You left the meeting" : joined ? "In meeting" : "Ready to join";
   element("room-status").dataset.live = String(joined);
-  leaveRoom.disabled = !joined || joining;
+  leaveRoom.disabled = !joined || (joining && !liveStarting);
+  element("live-caption").hidden = !(liveUi && (inCall() || liveStarting));
+  spoken.hidden = liveUi;
+  play.hidden = liveUi;
+  element("capture-note").hidden = liveUi;
   mode.disabled = sending || joining || !room || Boolean(room.meeting) || Boolean(room.standup?.active);
   startMeeting.disabled = unjoined || (leftRoom ? sending || joining : mode.disabled || attendance.size === 0);
   startMeeting.hidden = Boolean(room?.meeting) && !leftRoom;
@@ -117,10 +158,14 @@ function controls() {
   play.disabled = transcribing || leftRoom || (!playback.active && !lastSpoken(room));
   element("play-label").textContent = playback.active ? "Stop reply" : "Play last reply";
   element("play-symbol").setAttribute("href", playback.active ? "/assets/icons.svg#stop" : "/assets/icons.svg#play");
+  const activity = inCall() ? live.activity : "idle";
   for (const tile of element("participants").children) {
-    const voice = playback.playing && (tile.dataset.agent === "true" ? playingId === null : tile.dataset.participant === playingId);
-    tile.dataset.speaking = String(voice || (tile.dataset.agent !== "true" && tile.dataset.participant === activeSpeaker));
-    tile.dataset.thinking = String(Boolean(thinking) && tile.dataset.participant === thinking);
+    const agent = tile.dataset.agent === "true";
+    const voice = playback.playing && (agent ? playingId === null : tile.dataset.participant === playingId);
+    const onCall = inCall() && !live.muted && activity === "listening" && tile.dataset.participant === visitor;
+    tile.dataset.speaking = String(voice || onCall || (agent && activity === "speaking")
+      || (!agent && (tile.dataset.participant === activeSpeaker || tile.dataset.participant === teammateSpeaking)));
+    tile.dataset.thinking = String((agent && activity === "thinking") || (Boolean(thinking) && tile.dataset.participant === thinking));
     const state = tile.querySelector(".tile-state");
     if (state && tile.dataset.state !== undefined) state.textContent = tile.dataset.thinking === "true" ? "Thinking…" : tile.dataset.state;
   }
@@ -131,10 +176,56 @@ function controls() {
 function scheduleTeammate() {
   clearTimeout(teammateTimer);
   const next = nextTeammateTurn(room, attemptedTurns);
-  const idle = room && !leftRoom && !busy && !draining && !audioQueue.length && !activeSpeaker
-    && !playback.active && !thinking && !joining && !needsJoin();
+  const waits = liveUi && !inCall() && !typedRoute;
+  const idle = room && !leftRoom && !waits && !busy && !draining && !audioQueue.length && !activeSpeaker
+    && !playback.active && !thinking && !joining && !liveStarting && !needsJoin() && (!inCall() || live.activity === "idle");
   if (!next || !idle) return;
-  teammateTimer = setTimeout(() => void takeTeammateTurn(next), TEAMMATE_PAUSE_MS);
+  teammateTimer = setTimeout(() => void (inCall() ? takeLiveTeammateTurn(next) : takeTeammateTurn(next)), TEAMMATE_PAUSE_MS);
+}
+
+// On a live call the server writes the teammate's line and saves it; Sabha AI, who is on the call, hears it and
+// decides for herself what to do, so nothing is asked of the server's own facilitator.
+async function takeLiveTeammateTurn({ participantId, key }) {
+  attemptedTurns.add(key);
+  const eventId = turnEvents.get(key) ?? crypto.randomUUID();
+  turnEvents.set(key, eventId);
+  const name = room.participants.find(person => person.id === participantId)?.name ?? "A teammate";
+  const call = live;
+  busy = true;
+  thinking = participantId;
+  floorFailure = undefined;
+  feedback.textContent = `${name} is thinking…`;
+  controls();
+  try {
+    await call.teammateLine(participantId, eventId);
+    const next = await api(`/api/rooms/${room.id}`);
+    render(next);
+    feedback.textContent = "";
+    const entry = next.messages.find(line => line.id === eventId);
+    if (entry && call.active) {
+      thinking = undefined;
+      teammateSpeaking = participantId;
+      controls();
+      // A teammate with a voice is played through the page, with the microphone held so the call does not hear it.
+      const voiced = (next.voiced_participants ?? []).includes(participantId);
+      if (voiced) {
+        call.setHeld(true);
+        try { await playReply(entry); } finally { call.setHeld(false); }
+      }
+      await call.hear(name, entry.body, { read: !voiced });
+    }
+  } catch (error) {
+    if (call.active) {
+      feedback.textContent = error.message;
+      floorFailure = { key, name, retry: error.status !== 429 && error.status !== 409, position: lastPosition(room) };
+    }
+  } finally {
+    busy = false;
+    thinking = undefined;
+    teammateSpeaking = undefined;
+    renderFloorNote();
+    controls();
+  }
 }
 
 async function takeTeammateTurn({ participantId, key }) {
@@ -173,16 +264,21 @@ element("floor-retry").addEventListener("click", () => {
 
 function scheduleSilence() {
   clearTimeout(silenceTimer);
+  const calling = inCall();
   if (room?.meeting?.mode !== "facilitator" || !room.standup?.active || room.standup.waiting || room.standup.held_for_update
-      || leftRoom || !microphone || joining || busy || draining || audioQueue.length || activeSpeaker
-      || playback.active || (spokenReplies && speechStatus.textContent)) return;
+      || leftRoom || joining || busy || draining || audioQueue.length || activeSpeaker || playback.active
+      || (calling ? live.muted || live.activity !== "idle" : !microphone || (spokenReplies && speechStatus.textContent))) return;
   const position = room.messages.at(-1)?.position ?? 0;
   silenceTimer = setTimeout(() => {
+    if (calling) {
+      void live.quiet(position).catch(error => { feedback.textContent = error.message; });
+      return;
+    }
     void submit(`/api/rooms/${room.id}/silence`, {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ after_position: position }),
     }, "Checking who’s up next…");
-  }, SILENCE_MS);
+  }, calling ? LIVE_SILENCE_MS : SILENCE_MS);
 }
 
 function beginMeeting() {
@@ -199,6 +295,7 @@ function beginMeeting() {
 }
 
 startMeeting.addEventListener("click", () => {
+  if (liveUi) chooseTypedRoute(true);
   if (spokenReplies && mode.value === "facilitator") void enablePlayback();
   void beginMeeting();
 });
@@ -206,6 +303,7 @@ startMeeting.addEventListener("click", () => {
 leaveRoom.addEventListener("click", () => {
   leftRoom = true;
   audioQueue.length = 0;
+  live?.stop();
   stopMic();
   stopReply();
   feedback.textContent = "";
@@ -213,10 +311,40 @@ leaveRoom.addEventListener("click", () => {
   startMeeting.focus();
 });
 
+function setPanel(open, restoreFocus = true) {
+  document.body.dataset.panel = open ? "open" : "closed";
+  meetingPanel.inert = !open;
+  element("panel-scrim").hidden = !open;
+  panelToggle.setAttribute("aria-expanded", String(open));
+  if (open) {
+    element("panel-close").focus({ preventScroll: true });
+    transcript.scrollTop = transcript.scrollHeight;
+  } else if (restoreFocus) panelToggle.focus({ preventScroll: true });
+}
+
 panelToggle.addEventListener("click", () => {
+  if (liveUi) {
+    setPanel(document.body.dataset.panel !== "open");
+    return;
+  }
   meetingPanel.hidden = !meetingPanel.hidden;
   panelToggle.setAttribute("aria-expanded", String(!meetingPanel.hidden));
 });
+element("panel-close").addEventListener("click", () => setPanel(false));
+element("panel-scrim").addEventListener("click", () => setPanel(false));
+document.addEventListener("keydown", event => {
+  if (event.key === "Escape" && liveUi && document.body.dataset.panel === "open") setPanel(false);
+});
+
+// The page becomes a call: the panel slides over from the Chat button instead of sitting beside the stage.
+function enterLiveUi() {
+  document.body.dataset.liveUi = "";
+  element("panel-head").hidden = false;
+  element("panel-label").textContent = "Chat";
+  element("panel-symbol").setAttribute("href", "/assets/icons.svg#chat");
+  spokenReplies = false;
+  setPanel(false, false);
+}
 
 function selectPanel(tab) {
   for (const button of panelTabs) {
@@ -588,6 +716,7 @@ function render(next) {
 async function createRoom(restore = false) {
   stopReply();
   speechStatus.textContent = "";
+  live?.stop();
   stopMic();
   selectPanel(panelTabs[0]);
   busy = true;
@@ -749,6 +878,11 @@ element("composer").addEventListener("submit", async event => {
   event.preventDefault();
   const text = message.value.trim();
   if (!text || !room || leftRoom || busy || draining || activeSpeaker) return;
+  if (inCall()) {
+    await typeToCall(text);
+    return;
+  }
+  if (liveUi) chooseTypedRoute(true);
   if (spokenReplies && room.meeting?.mode !== "transcribe") void enablePlayback();
   if (pending?.text !== text || pending?.participant_id !== speaker.value) {
     pending = { event_id: crypto.randomUUID(), participant_id: speaker.value, text };
@@ -760,6 +894,122 @@ element("composer").addEventListener("submit", async event => {
     pending = undefined;
   }
 });
+
+// Typed on a live call: saved as theirs first, then said to Sabha AI, who answers aloud.
+async function typeToCall(text) {
+  busy = true;
+  feedback.textContent = "Sending…";
+  controls();
+  try {
+    await live.typed(text);
+    message.value = "";
+    feedback.textContent = "";
+    render(await api(`/api/rooms/${room.id}`));
+  } catch (error) {
+    feedback.textContent = error.message;
+  } finally {
+    busy = false;
+    controls();
+  }
+}
+
+function showCaption(who, text, final) {
+  element("live-caption").dataset.empty = "false";
+  element("live-speaker").textContent = `${who}:`;
+  element("live-words").textContent = text;
+  if (final) element("live-announce").textContent = `${who}: ${text}`;
+}
+
+function clearCaption() {
+  element("live-caption").dataset.empty = "true";
+  element("live-speaker").textContent = "";
+  element("live-words").textContent = "Captions appear here.";
+  element("live-announce").textContent = "";
+}
+
+// What the call saves or does on the server shows up in the room: read it again, one request at a time.
+async function refreshRoom() {
+  if (!room) return;
+  if (refreshing) {
+    refreshAgain = true;
+    return;
+  }
+  refreshing = true;
+  try {
+    do {
+      refreshAgain = false;
+      const id = room.id;
+      const next = await api(`/api/rooms/${id}`);
+      if (room?.id === id) render(next);
+    } while (refreshAgain);
+  } catch {
+    // The next change, or a reload, reads the room again.
+  } finally {
+    refreshing = false;
+  }
+}
+
+function liveEnded(reason) {
+  teammateSpeaking = undefined;
+  clearCaption();
+  if (ENDED[reason]) {
+    leftRoom = true;   // the meeting waits, as it does after Leave, and the mic joins it again
+    feedback.textContent = ENDED[reason];
+  }
+  controls();
+}
+
+function createLive() {
+  const person = room.participants.find(entry => entry.id === visitor);
+  return createRoomLive({
+    base: `/api/demos/${encodeURIComponent(demoRun)}`, participantId: visitor, name: person?.name ?? "You",
+    env: {
+      RTCPeerConnection: window.RTCPeerConnection,
+      getUserMedia: constraints => navigator.mediaDevices.getUserMedia(constraints),
+      fetch: (...args) => fetch(...args),
+      audio: element("live-audio"),
+      setTimeout: (...args) => window.setTimeout(...args),
+      clearTimeout: handle => window.clearTimeout(handle),
+      randomUUID: () => crypto.randomUUID(),
+    },
+    handlers: {
+      onActivity: () => controls(),
+      onCaption: ({ speaker: who, text, final }) => showCaption(who, text, final),
+      onChange: () => void refreshRoom(),
+      onEnded: liveEnded,
+      onError: error => { feedback.textContent = error.message; },
+      onSaveError: error => { feedback.textContent = error.message; },
+    },
+  });
+}
+
+// The mic on a live call: the first tap joins, after that it mutes and unmutes.
+async function liveMic() {
+  if (inCall()) {
+    live.setMuted(!live.muted);
+    controls();
+    return;
+  }
+  if (liveStarting || !room) return;
+  liveStarting = true;
+  leftRoom = false;
+  chooseTypedRoute(false);
+  attemptedTurns.clear();
+  feedback.textContent = "";
+  clearCaption();
+  controls();
+  void enablePlayback();   // a teammate with a voice is played through the page
+  try {
+    live = createLive();
+    await live.start({ presentIds: [...attendance] });
+    if (inCall()) render(await api(`/api/rooms/${room.id}`));
+  } catch (error) {
+    feedback.textContent = error.message;
+  } finally {
+    liveStarting = false;
+    controls();
+  }
+}
 
 async function drainAudio() {
   if (busy || draining || !audioQueue.length) return;
@@ -790,6 +1040,10 @@ function stopMic() {
 }
 
 mic.addEventListener("click", async () => {
+  if (useLive() || inCall()) {
+    await liveMic();
+    return;
+  }
   if (microphone) { stopMic(); return; }
   if (joining || !room) return;
   if (spokenReplies && mode.value === "facilitator") void enablePlayback();
@@ -879,8 +1133,13 @@ mic.addEventListener("click", async () => {
   }
 });
 
-window.addEventListener("pagehide", () => { stopReply(); stopMic(); clearTimeout(silenceTimer); clearTimeout(teammateTimer); });
+window.addEventListener("pagehide", () => { stopReply(); live?.stop(); stopMic(); clearTimeout(silenceTimer); clearTimeout(teammateTimer); });
 window.setInterval(refreshFollowups, 2000);
 document.addEventListener("visibilitychange", refreshFollowups);
 element("new-room").addEventListener("click", () => createRoom());
-createRoom(true);
+liveSupport.then(on => {
+  liveUi = on;
+  if (on) enterLiveUi();
+  if (demoRun) tour = initTour("room", { mount: document.querySelector(".top-actions"), live: on });
+  return createRoom(true);
+});

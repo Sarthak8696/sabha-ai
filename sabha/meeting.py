@@ -74,6 +74,13 @@ def _facts(mode, present, standup, **extra):
     return {"mode": mode, "present": [_label(person) for person in present], "standup": standup, **extra}
 
 
+def room_facts(room):
+    """The facts the facilitator's prompt is built from: who is present and where the standup stands."""
+    participants, current = room.details()
+    present_ids = room.present_ids()
+    return _facts("facilitator", [person for person in participants if person["id"] in present_ids], current)
+
+
 def _memory(room, present, standup, history):
     return {"participants": [person["name"] for person in present], "standup": standup,
             "recent_transcript": history, "open_blockers": room.open_blocker_titles()}
@@ -139,7 +146,13 @@ def compose_meeting_speech(model, messages, used_tools, emit, reserve, cancelled
         return (model.reply(messages, []).get("content") or "") if reserve() else ""
 
 
-def start_meeting(store, model, room_id, mode, present_ids):
+def meeting_started_event(first):
+    return (f"meeting_started: the standup just opened in facilitator mode and {first} is first to speak. "
+            f"Welcome the group and ask {first} for their update.")
+
+
+def start_meeting(store, model, room_id, mode, present_ids, *, announce=True):
+    """Open the meeting. A live call passes announce=False because the model speaking on the call says the welcome."""
     with store.turn(room_id) as room:
         if room.meeting_mode() is not None:
             return room.snapshot()
@@ -153,36 +166,120 @@ def start_meeting(store, model, room_id, mode, present_ids):
         if mode == "facilitator":
             present = [person for person in participants if person["id"] in chosen]
             result = Standup(room).start(Context(room_id, "Sabha AI", tuple(person["name"] for person in present)))
-            try:
-                first = result["current_speaker"]
-                _room_event(room, model, f"meeting_started: the standup just opened in facilitator mode and {first} is "
-                                         f"first to speak. Welcome the group and ask {first} for their update.", present)
-            except MODEL_FAILURES as error:
-                raise TurnProcessingError("Sabha AI couldn’t open the meeting. Try starting it again.") from error
+            if announce:
+                try:
+                    _room_event(room, model, meeting_started_event(result["current_speaker"]), present)
+                except MODEL_FAILURES as error:
+                    raise TurnProcessingError("Sabha AI couldn’t open the meeting. Try starting it again.") from error
         return room.snapshot()
+
+
+def live_opening(store, room_id, present_ids):
+    """Open the standup for a live call, or pick it up where it was. Returns what the model on the call does first."""
+    with store.connect() as db:
+        fresh = store.room(db, room_id).meeting_mode() is None
+    snapshot = start_meeting(store, None, room_id, "facilitator", present_ids, announce=False)
+    if snapshot["meeting"]["mode"] != "facilitator":
+        raise InvalidTurn("Sabha AI stays silent in transcription mode, so there is no call to join.")
+    standup = snapshot["standup"]
+    if fresh:
+        return meeting_started_event(standup["remaining"][0])
+    if standup and standup.get("waiting"):
+        return ("call_resumed: the voice call reconnected while the round was paused, waiting for "
+                f"{', '.join(standup['remaining'])}. Say you are back in one short sentence and ask who would like to go.")
+    if standup and standup["active"]:
+        up = standup["remaining"][0]
+        return (f"call_resumed: the voice call dropped and reconnected while the standup was running, and {up} is "
+                f"next to speak. Say you are back in one short sentence, then ask {up} for their update.")
+    return ("call_resumed: the voice call reconnected after the standup had finished. Say hello in one short "
+            "sentence and ask if anyone needs anything.")
+
+
+def _quiet_round(room, after_position):
+    """Move the round on if nobody has spoken since `after_position`. Returns what happened and who is present."""
+    mode = room.meeting_mode()
+    if not (mode and mode["mode"] == "facilitator" and room.last_position() == after_position):
+        return None
+    participants, before = room.details()
+    quiet = before["remaining"][0] if before and before["active"] and not before.get("waiting") else None
+    action = Standup(room).on_silence(room.room_id)
+    if action and "current_speaker" in action:
+        event = f"quiet_timeout: {quiet} did not respond, so the round moved on to {action['current_speaker']}."
+    elif action and "waiting" in action:
+        event = (f"quiet_timeout: nobody still to speak has answered ({', '.join(action['waiting'])}). "
+                 "The round is paused and waiting for them.")
+    else:
+        return None
+    return event, [person for person in participants if person["id"] in set(mode["present_ids"])]
 
 
 def handle_silence(store, model, room_id, after_position):
     with store.turn(room_id) as room:
-        mode = room.meeting_mode()
-        if mode and mode["mode"] == "facilitator" and room.last_position() == after_position:
-            participants, before = room.details()
-            quiet = before["remaining"][0] if before and before["active"] and not before.get("waiting") else None
-            action = Standup(room).on_silence(room_id)
-            if action and "current_speaker" in action:
-                event = (f"quiet_timeout: {quiet} did not respond, so the round moved on to "
-                         f"{action['current_speaker']}.")
-            elif action and "waiting" in action:
-                event = (f"quiet_timeout: nobody still to speak has answered ({', '.join(action['waiting'])}). "
-                         "The round is paused and waiting for them.")
-            else:
-                return room.snapshot()
-            present = [person for person in participants if person["id"] in set(mode["present_ids"])]
+        if quiet := _quiet_round(room, after_position):
+            event, present = quiet
             try:
                 _room_event(room, model, event, present)
             except MODEL_FAILURES as error:
                 raise TurnProcessingError("Sabha AI couldn’t follow up on the quiet room. Try again shortly.") from error
         return room.snapshot()
+
+
+def live_silence(store, room_id, after_position):
+    """The same, for a live call: the round moves on and the model on the call is told, in words, what happened."""
+    with store.turn(room_id) as room:
+        quiet = _quiet_round(room, after_position)
+        return quiet[0] if quiet else None
+
+
+def _admit(room, participant_id, source):
+    participants, current = room.details()
+    participant = next((item for item in participants if item["id"] == participant_id), None)
+    if participant is None:
+        raise ParticipantNotFound("Participant not found in this room.")
+    teammate = participant.get("kind") == "teammate"
+    if teammate and source != "teammate":
+        raise InvalidTurn("Simulated teammates speak for themselves.")
+    if source == "teammate" and not teammate:
+        raise ParticipantNotFound("Teammate not found in this meeting.")
+    return participants, current, participant, teammate
+
+
+def _check_turn(room, participants, participant):
+    meeting = room.meeting_mode()
+    present_ids = set(meeting["present_ids"]) if meeting else {item["id"] for item in participants}
+    if participant["id"] not in present_ids:
+        raise ParticipantNotFound("Participant was not marked present for this meeting.")
+    if participant.get("kind") == "teammate":
+        floor = room.floor()
+        if not floor or floor["participant_id"] != participant["id"]:
+            raise TeammateTurnNotOpen(f"It isn’t {participant['name']}’s turn to speak.")
+    return meeting, present_ids
+
+
+def record_line(store, room_id, participant_id, event_id, text, source):
+    """Put what a person or a simulated teammate said into the transcript. No model runs: on a live call the
+    model on the call hears it for itself and decides what to do."""
+    text = text.strip()
+    if not text:
+        raise InvalidTurn("No speech or text was detected.")
+    if len(text) > 4000:
+        raise InvalidTurn("Send a message of at most 4000 characters.")
+    with store.turn(room_id) as room:
+        participants, _, participant, _ = _admit(room, participant_id, source)
+        if room.has_message(event_id):
+            return
+        _check_turn(room, participants, participant)
+        room.append(event_id, participant_id, participant["name"], source, text)
+
+
+def record_agent_line(store, room_id, event_id, text):
+    """What Sabha AI said aloud on a live call."""
+    text = text.strip()
+    if not 1 <= len(text) <= 4000:
+        raise InvalidTurn("Send a line of 1 to 4000 characters.")
+    with store.turn(room_id) as room:
+        if not room.has_message(event_id):
+            room.append(event_id, None, "Sabha AI", "agent", text)
 
 
 def record_turn(store, model, room_id, participant_id, event_id, text, source, *, timings=None,
@@ -193,26 +290,12 @@ def record_turn(store, model, room_id, participant_id, event_id, text, source, *
     if source == "chat" and len(text) > 4000:
         raise InvalidTurn("Send a message of at most 4000 characters.")
     with store.turn(room_id) as room:
-        participants, current = room.details()
-        participant = next((item for item in participants if item["id"] == participant_id), None)
-        if participant is None:
-            raise ParticipantNotFound("Participant not found in this room.")
+        participants, current, participant, teammate = _admit(room, participant_id, source)
         speaker = participant["name"]
-        teammate = participant.get("kind") == "teammate"
-        if teammate and source != "teammate":
-            raise InvalidTurn("Simulated teammates speak for themselves.")
-        if source == "teammate" and not teammate:
-            raise ParticipantNotFound("Teammate not found in this meeting.")
         if room.has_message(event_id):
             return room.snapshot()
-        meeting = room.meeting_mode()
-        present_ids = set(meeting["present_ids"]) if meeting else {item["id"] for item in participants}
-        if participant_id not in present_ids:
-            raise ParticipantNotFound("Participant was not marked present for this meeting.")
+        meeting, present_ids = _check_turn(room, participants, participant)
         if teammate:
-            floor = room.floor()
-            if not floor or floor["participant_id"] != participant_id:
-                raise TeammateTurnNotOpen(f"It isn’t {speaker}’s turn to speak.")
             connectors = None  # A teammate talking cannot make Sabha AI act in a tracker.
         history = room.history(limit=16)
         room.append(event_id, participant_id, speaker, source, text)
@@ -307,8 +390,9 @@ TEAMMATE_REASONS = {
 }
 
 
-def record_teammate_turn(store, model, room_id, participant_id, event_id, *, timings=None):
-    """Have a simulated teammate speak because it holds the floor, then let Sabha AI react."""
+def record_teammate_turn(store, model, room_id, participant_id, event_id, *, timings=None, react=True):
+    """Have a simulated teammate speak because it holds the floor, then let Sabha AI react. On a live call
+    react=False records the line and leaves the reaction to the model on the call."""
     with store.connect() as db:
         room = store.room(db, room_id)
         participants, _ = room.details()
@@ -336,4 +420,6 @@ def record_teammate_turn(store, model, room_id, participant_id, event_id, *, tim
         raise TurnProcessingError(f"{person['name']} couldn’t answer just now. Try again.") from error
     if timings is not None:
         timings["teammate"] = perf_counter() - started
+    if not react:
+        return record_line(store, room_id, participant_id, event_id, text, "teammate")
     return record_turn(store, model, room_id, participant_id, event_id, text, "teammate", timings=timings)

@@ -1,4 +1,5 @@
 import { setupDemoVoice } from "./demo-voice.js";
+import { setupRealtimeVoice } from "./admin-realtime.js";
 import { LIVE_REPLY_TYPE, voiceEvents } from "./live-voice.mjs";
 
 function element(tag, className, text) {
@@ -20,6 +21,14 @@ export function workspaceQuestions({ demoId, openRecord }) {
   const availability = find("workspace-ask-availability");
   const status = find("workspace-voice-status");
   const error = find("workspace-ask-error");
+  const callError = find("ask-call-error");
+  const stage = find("ask-call");
+  const live = find("workspace-live");
+  const hangup = find("ask-hangup");
+  const panel = find("ask-panel");
+  const panelToggle = find("ask-panel-toggle");
+  const panelClose = find("ask-panel-close");
+  const scrim = find("ask-scrim");
   const newChat = find("ask-new-chat");
   const historyToggle = find("ask-history-toggle");
   const chatList = find("ask-chat-list");
@@ -27,6 +36,8 @@ export function workspaceQuestions({ demoId, openRecord }) {
   let sending = false;
   let switching = false;
   let available = false;
+  let liveAvailable = false;
+  let liveInCall = false;
   let activeChat = null;
   let chats = [];
 
@@ -47,7 +58,10 @@ export function workspaceQuestions({ demoId, openRecord }) {
 
   const base = () => `/api/demos/${encodeURIComponent(demoId())}`;
   const selectionKey = () => `sabhaDemoChat:${demoId()}`;
-  const showError = value => { error.textContent = value?.message ?? ""; };
+  const showError = value => {
+    error.textContent = value?.message ?? "";
+    callError.textContent = value?.message ?? "";
+  };
   function canAsk() {
     if (!available) availability.focus({ preventScroll: true });
     return available && !switching;
@@ -102,7 +116,11 @@ export function workspaceQuestions({ demoId, openRecord }) {
   const scrollToLatest = () => { scroll.scrollTop = scroll.scrollHeight; };
   const voice = setupDemoVoice({
     mic, status, onError: showError, canStart: canAsk,
-    onSpeech(speaker) { ask.dataset.speaking = speaker; },
+    onSpeech(speaker) {
+      ask.dataset.speaking = speaker;
+      stage.dataset.call = speaker === "participant" ? "listening" : speaker === "assistant" ? "speaking"
+        : mic.getAttribute("aria-pressed") === "true" ? "idle" : "off";
+    },
     async onTurn(body, signal, playClips) {
       if (sending || switching) throw new Error("Wait for the current chat request to finish.");
       sending = true;
@@ -176,11 +194,68 @@ export function workspaceQuestions({ demoId, openRecord }) {
     },
   });
 
+  // The mic and hang-up are the main controls. Live voice is the default; the Sarvam mic is the fallback.
+  function syncStage() {
+    const usable = available || liveAvailable;
+    live.hidden = !liveAvailable;
+    mic.hidden = liveAvailable;
+    availability.hidden = usable;
+    status.hidden = !usable;
+  }
+  // The Sarvam microphone only runs when live voice isn't available. Stopping it otherwise would
+  // overwrite the live caption with its own "Microphone off".
+  const stopChain = () => { if (!liveAvailable) voice.stop(); };
+  function syncHangup() {
+    hangup.disabled = !(liveInCall || mic.getAttribute("aria-pressed") === "true");
+  }
+  new MutationObserver(syncHangup).observe(mic, { attributes: true, attributeFilter: ["aria-pressed"] });
+
+  const realtime = setupRealtimeVoice({
+    elements: { mic: live, status, words: find("ask-call-words"), announce: find("ask-call-announce"), timer: find("ask-call-timer") },
+    base, onStart: stopChain,
+    chat: { addTurn, finishTurn, scrollToLatest, nearLatest, showError },
+    onVisual({ call, speaking }) {
+      stage.dataset.call = call;
+      ask.dataset.speaking = speaking;
+    },
+    onCall(inCall) {
+      liveInCall = inCall;
+      replies.setAttribute("aria-live", inCall ? "off" : "polite");   // don't read the transcript over the live voice
+      syncHangup();
+    },
+    onAvailability(on, seconds) {
+      liveAvailable = on;
+      live.title = `Talk to Sabha, up to ${Math.round(seconds / 6) / 10} min per call`;
+      syncStage();
+    },
+  });
+  hangup.addEventListener("click", () => {
+    realtime.stop();
+    stopChain();
+  });
+
+  function setPanel(open, restoreFocus = true) {
+    ask.dataset.panel = open ? "open" : "closed";
+    panel.inert = !open;
+    scrim.hidden = !open;
+    panelToggle.setAttribute("aria-expanded", String(open));
+    if (open) {
+      panelClose.focus({ preventScroll: true });
+      scrollToLatest();
+    } else {
+      showHistory(false);
+      if (restoreFocus) panelToggle.focus({ preventScroll: true });
+    }
+  }
+  panelToggle.addEventListener("click", () => setPanel(ask.dataset.panel !== "open"));
+  panelClose.addEventListener("click", () => setPanel(false));
+  scrim.addEventListener("click", () => setPanel(false));
+
   async function openChat(id, focus = false) {
     if (sending || switching) return;
     switching = true;
     setBusy();
-    voice.stop();
+    stopChain();
     showError();
     try {
       const chat = id ? await request(`${base()}/chats/${encodeURIComponent(id)}`) : null;
@@ -248,7 +323,7 @@ export function workspaceQuestions({ demoId, openRecord }) {
     }
     if (citations.childElementCount) {
       const sources = element("details", "ask-sources");
-      sources.append(element("summary", "", "Sources"), citations);
+      sources.append(element("summary", "", reply.sourcesLabel ?? "Sources"), citations);
       actions.append(sources);
     }
     if (actions.childElementCount) response.append(actions);
@@ -261,9 +336,12 @@ export function workspaceQuestions({ demoId, openRecord }) {
     if (open) newChat.focus();
   });
   ask.addEventListener("keydown", event => {
-    if (event.key === "Escape" && historyToggle.getAttribute("aria-expanded") === "true") {
+    if (event.key !== "Escape") return;
+    if (historyToggle.getAttribute("aria-expanded") === "true") {
       showHistory(false);
       historyToggle.focus();
+    } else if (ask.dataset.panel === "open") {
+      setPanel(false);
     }
   });
 
@@ -303,7 +381,11 @@ export function workspaceQuestions({ demoId, openRecord }) {
   });
 
   return {
-    stop: voice.stop,
+    stop() {
+      stopChain();
+      realtime.stop();   // leaving Ask hangs up, so nothing keeps listening out of sight
+      setPanel(false, false);
+    },
     async loadHistory() {
       try {
         chats = await request(`${base()}/chats`);
@@ -326,9 +408,8 @@ export function workspaceQuestions({ demoId, openRecord }) {
         available = false;
         detail = "Couldn’t reach Sabha AI. Reload this page to try again.";
       }
-      availability.hidden = available;
-      availability.textContent = available ? "" : detail;
-      status.hidden = !available;
+      availability.textContent = detail;
+      syncStage();
       mic.setAttribute("aria-describedby", available ? status.id : availability.id);
     },
   };

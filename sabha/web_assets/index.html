@@ -60,7 +60,9 @@
         </div>
         <p id="join-error" class="join-error" role="alert"></p>
       </form>
+      <p id="live-caption" class="live-caption" aria-hidden="true" data-empty="true" hidden><strong id="live-speaker"></strong> <span id="live-words">Captions appear here.</span></p>
       <ul id="participants" aria-label="Participants"></ul>
+      <p id="live-announce" class="sr-only" role="status"></p>
       <template id="agent-avatar">
         <span class="brand-mark" aria-hidden="true"><span class="waveform"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span></span>
       </template>
@@ -73,7 +75,12 @@
       <p id="speech-status" class="feedback" role="status"></p>
     </section>
 
+    <button type="button" id="panel-scrim" class="panel-scrim" aria-label="Close the chat panel" tabindex="-1" hidden></button>
     <aside id="meeting-panel" class="meeting-panel" aria-label="Meeting transcript and notes">
+      <div class="panel-head" id="panel-head" hidden>
+        <h2>Chat</h2>
+        <button type="button" id="panel-close" class="secondary" aria-label="Close the chat panel"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#arrow-right"></use></svg></button>
+      </div>
       <div class="tabs" role="tablist" aria-label="Meeting panel">
         <button type="button" id="transcript-tab" role="tab" aria-selected="true" aria-controls="transcript-panel"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#transcript"></use></svg>Transcript</button>
         <button type="button" id="notes-tab" role="tab" aria-selected="false" aria-controls="notes-panel" tabindex="-1"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#notes"></use></svg>Notes</button>
@@ -130,7 +137,7 @@
     </div>
     <div class="call-controls">
       <button type="button" id="mic" aria-pressed="false" disabled>
-        <svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#mic"></use></svg><span id="mic-label">Join with mic</span>
+        <svg class="ui-icon" aria-hidden="true" focusable="false"><use id="mic-symbol" href="/assets/icons.svg#mic"></use></svg><span id="mic-label">Join with mic</span>
       </button>
       <button type="button" id="spoken" aria-pressed="true">
         <svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#audio"></use></svg><span id="spoken-label">Spoken replies on</span>
@@ -139,7 +146,7 @@
         <svg class="ui-icon" aria-hidden="true" focusable="false"><use id="play-symbol" href="/assets/icons.svg#play"></use></svg><span id="play-label">Play last reply</span>
       </button>
       <button type="button" id="panel-toggle" aria-controls="meeting-panel" aria-expanded="true">
-        <svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#panel"></use></svg><span>Meeting panel</span>
+        <svg class="ui-icon" aria-hidden="true" focusable="false"><use id="panel-symbol" href="/assets/icons.svg#panel"></use></svg><span id="panel-label">Meeting panel</span>
       </button>
     </div>
     <div class="call-end">
@@ -147,8 +154,6 @@
       <button type="button" id="leave-room" class="danger" disabled><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#phone-down"></use></svg>Leave</button>
     </div>
   </nav>
-
-
-
+  <audio id="live-audio" class="sr-only" aria-hidden="true"></audio>
 </body>
 </html>

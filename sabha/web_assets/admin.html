@@ -259,41 +259,61 @@
             </details>
           </section>
 
-          <section id="ask" aria-labelledby="ask-title" hidden>
-            <aside id="ask-history" class="ask-history" aria-labelledby="ask-history-title">
-              <button type="button" id="ask-new-chat" class="ask-new-chat"><svg class="ui-icon" aria-hidden="true"><use href="/assets/icons.svg#plus"></use></svg>New chat</button>
-              <h2 id="ask-history-title">Recent chats</h2>
-              <p id="ask-history-empty" class="ask-history-empty">No saved chats yet.</p>
-              <ul id="ask-chat-list" class="ask-chat-list" aria-label="Saved chats"></ul>
-            </aside>
+          <section id="ask" aria-labelledby="ask-title" data-panel="closed" hidden>
             <header class="ask-header">
-              <a class="ask-back" href="#overview" aria-label="Back to dashboard"><svg class="ui-icon" aria-hidden="true"><use href="/assets/icons.svg#arrow-left"></use></svg><span>Dashboard</span></a>
+              <a class="ask-back" href="#overview" aria-label="Back to dashboard"><svg class="ui-icon " aria-hidden="true"><use href="/assets/icons.svg#arrow-left"></use></svg><span>Dashboard</span></a>
               <h1 id="ask-title" tabindex="-1">Ask Sabha AI</h1>
-              <button type="button" id="ask-history-toggle" class="ask-history-toggle" aria-controls="ask-history" aria-expanded="false"><svg class="ui-icon" aria-hidden="true"><use href="/assets/icons.svg#chat"></use></svg>Chats</button>
+              <button type="button" id="ask-panel-toggle" class="ask-panel-toggle" aria-controls="ask-panel" aria-expanded="false"><svg class="ui-icon " aria-hidden="true"><use href="/assets/icons.svg#chat"></use></svg>Transcript</button>
               <p class="ask-workspace" id="ask-workspace-name"></p>
             </header>
-            <div class="ask-scroll" id="ask-scroll" tabindex="0" role="region" aria-label="Conversation">
-              <div class="ask-welcome" id="ask-welcome">
-                <span class="brand" aria-hidden="true"><span class="brand-mark"><span class="waveform"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span></span></span>
-                <h2>What’s happening in your workspace?</h2>
-                <p>Ask about tickets, blockers, or meeting updates.</p>
-              </div>
-              <ol class="ask-replies" id="ask-replies" aria-live="polite"></ol>
-            </div>
-            <footer class="ask-dock">
+
+            <div class="ask-call" id="ask-call" data-call="off" role="group" aria-label="Talk to Sabha AI">
+              <div class="ask-orb" aria-hidden="true"><span class="brand-mark"><span class="waveform"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span></span></div>
+              <p id="workspace-voice-status" class="ask-status ask-call-caption" role="status">Tap the mic to talk to Sabha</p>
+              <p id="ask-call-words" class="ask-call-words" aria-hidden="true"></p>
+              <p id="ask-call-announce" class="sr-only" role="status"></p>
               <p id="workspace-ask-availability" class="ask-availability" role="status" tabindex="-1">Checking conversation availability…</p>
-              <form id="workspace-ask-form">
-                <fieldset id="workspace-ask-controls" class="ask-composer">
-                  <legend class="sr-only">Ask Sabha AI</legend>
-                  <label class="sr-only" for="workspace-question">Type a question</label>
-                  <input id="workspace-question" type="text" maxlength="400" autocomplete="off" placeholder="Ask Sabha AI…" required>
-                  <button id="workspace-ask-submit" class="ask-send" type="submit" aria-label="Send question" title="Send question"><svg class="ui-icon" aria-hidden="true"><use href="/assets/icons.svg#send"></use></svg></button>
-                  <button id="workspace-mic" class="primary ask-mic" type="button" aria-describedby="workspace-voice-status"><svg class="ui-icon ask-mic-start" aria-hidden="true"><use href="/assets/icons.svg#mic"></use></svg><svg class="ui-icon ask-mic-stop" aria-hidden="true"><use href="/assets/icons.svg#stop"></use></svg><span class="sr-only">Enable mic</span></button>
-                </fieldset>
-              </form>
-              <p id="workspace-voice-status" class="ask-status" role="status" hidden></p>
-              <p id="workspace-ask-error" class="ask-error" role="alert"></p>
-            </footer>
+              <div class="ask-call-controls">
+                <button id="workspace-live" class="ask-call-button ask-call-mic" type="button" aria-label="Start talking" data-muted="false" hidden><svg class="ui-icon ask-live-on" aria-hidden="true"><use href="/assets/icons.svg#mic"></use></svg><svg class="ui-icon ask-live-off" aria-hidden="true"><use href="/assets/icons.svg#mic-off"></use></svg></button>
+                <button id="workspace-mic" class="primary ask-mic ask-call-button ask-call-chain" hidden type="button" aria-describedby="workspace-voice-status"><svg class="ui-icon ask-mic-start" aria-hidden="true"><use href="/assets/icons.svg#mic"></use></svg><svg class="ui-icon ask-mic-stop" aria-hidden="true"><use href="/assets/icons.svg#stop"></use></svg><span class="sr-only">Enable mic</span></button>
+                <button id="ask-hangup" class="ask-call-button ask-call-hangup" type="button" aria-label="Hang up" disabled><svg class="ui-icon " aria-hidden="true"><use href="/assets/icons.svg#phone-down"></use></svg></button>
+              </div>
+              <p id="ask-call-timer" class="ask-call-timer" hidden></p>
+              <p id="ask-call-error" class="ask-error" role="alert"></p>
+            </div>
+
+            <button type="button" id="ask-scrim" class="ask-scrim" tabindex="-1" aria-label="Close transcript" hidden></button>
+            <aside id="ask-panel" class="ask-panel" aria-labelledby="ask-panel-title" inert>
+              <header class="ask-panel-head">
+                <h2 id="ask-panel-title">Transcript</h2>
+                <button type="button" id="ask-history-toggle" class="ask-history-toggle" aria-controls="ask-history" aria-expanded="false"><svg class="ui-icon " aria-hidden="true"><use href="/assets/icons.svg#chat"></use></svg>Chats</button>
+                <button type="button" id="ask-panel-close" class="ask-panel-close" aria-label="Close transcript"><svg class="ui-icon " aria-hidden="true"><use href="/assets/icons.svg#arrow-right"></use></svg></button>
+              </header>
+              <aside id="ask-history" class="ask-history" aria-labelledby="ask-history-title">
+                <button type="button" id="ask-new-chat" class="ask-new-chat"><svg class="ui-icon " aria-hidden="true"><use href="/assets/icons.svg#plus"></use></svg>New chat</button>
+                <h2 id="ask-history-title">Recent chats</h2>
+                <p id="ask-history-empty" class="ask-history-empty">No saved chats yet.</p>
+                <ul id="ask-chat-list" class="ask-chat-list" aria-label="Saved chats"></ul>
+              </aside>
+              <div class="ask-scroll" id="ask-scroll" tabindex="0" role="region" aria-label="Conversation">
+                <div class="ask-welcome" id="ask-welcome">
+                  <h2>What’s happening in your workspace?</h2>
+                  <p>Ask about tickets, blockers, or meeting updates. Things you say out loud appear here too.</p>
+                </div>
+                <ol class="ask-replies" id="ask-replies" aria-live="polite"></ol>
+              </div>
+              <footer class="ask-dock">
+                <form id="workspace-ask-form">
+                  <fieldset id="workspace-ask-controls" class="ask-composer">
+                    <legend class="sr-only">Ask Sabha AI</legend>
+                    <label class="sr-only" for="workspace-question">Type a question</label>
+                    <input id="workspace-question" type="text" maxlength="400" autocomplete="off" placeholder="Type a question…" required>
+                    <button id="workspace-ask-submit" class="ask-send" type="submit" aria-label="Send question" title="Send question"><svg class="ui-icon " aria-hidden="true"><use href="/assets/icons.svg#send"></use></svg></button>
+                  </fieldset>
+                </form>
+                <p id="workspace-ask-error" class="ask-error" role="alert"></p>
+              </footer>
+            </aside>
           </section>
 
           <section id="meetings" aria-labelledby="meetings-title" hidden>

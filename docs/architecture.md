@@ -12,7 +12,8 @@ flowchart TB
         UI["room.js · roster, transcript, controls"]
         Portal["admin.js and admin-meetings.js · workspace overview, recent records, and settings"]
         DashboardUI["admin-dashboard.js · live overview, blockers, notes, and ticket views"]
-        DemoVoiceUI["admin-ask.js and demo-voice.js · full-screen conversation and speech activity"]
+        DemoVoiceUI["admin-ask.js and demo-voice.js · call screen, transcript panel and speech activity"]
+        RealtimeUI["admin-realtime.js and realtime-voice.mjs · the live call: mic, mute and hang up over WebRTC"]
         Brand["brand.css and icons.svg · workspace palette, typography, waveform, and icons"]
         Tour["tour.js and tour-flow.mjs · guided tour with session progress"]
         DemoPalette["demo-theme.css · charcoal and violet meeting palette"]
@@ -35,6 +36,7 @@ flowchart TB
         Demo["demo.py · isolated seeded workspace and live room"]
         DemoWorkspace["demo_workspace.py · fictional tickets and workspace API"]
         DemoVoice["demo_voice.py · grounded questions and scoped playback"]
+        Realtime["realtime_voice.py · optional live voice: handshake, read-only lookups, session caps"]
         VoiceStream["voice_stream.py · sentence synthesis and browser events"]
         DemoAnswers["demo_answers.py · workspace lookup tools and cited model replies"]
         ReportingGraph["organization.py · per-workspace reporting graph in memory"]
@@ -67,6 +69,8 @@ flowchart TB
         API --> Speech
         API --> TurnModel
         Demo --> DemoVoice
+        Demo --> Realtime
+        Realtime -->|"Same read-only workspace tools"| DemoAnswers
         Demo --> DemoWorkspace
         Demo --> DemoRecords
         DemoVoice --> TurnModel
@@ -121,6 +125,10 @@ flowchart TB
     Demo -->|"Background tick, dependency publication only"| Dependencies
     DemoVoiceUI <-->|"Saved chats, questions, sources and reply audio"| DemoVoice
     DemoVoice <-->|"Demo state, saved threads, voice usage and replies"| DemoRooms
+    DemoVoiceUI -->|"Call screen, when live voice is available"| RealtimeUI
+    RealtimeUI <-->|"Offer, answer, and read-only lookups"| Realtime
+    RealtimeUI <-.->|"Audio and events over WebRTC"| OpenAIRealtime["OpenAI Realtime · optional"]
+    Realtime -.->|"Offer plus a server-built session; key stays on the server"| OpenAIRealtime
     Skills --> Rooms
     Skills --> CLIStore
     CLI --> CLIStore
@@ -404,6 +412,54 @@ sequenceDiagram
 `SABHA_DEMO_VOICE=1` and configured server credentials enable typed and spoken questions. Sarvam is the default for the chat model, transcription, and speech. The browser reuses Smart Turn and interruptible playback from the room. Both input modes run the shared `Agent` with a six-tool-call budget and two read-only local tools, `search_workspace` and `read_workspace_records`. Each tool reads the current run's SQLite data, including the same ticket status projection that the dashboard uses. After the loop, a separate model request writes the reply from refreshed tool results. The server accepts citations only to fetched records. A dashboard resolution changes recorded readiness, while external outcomes require independent evidence. Invalid structured output returns an uncertainty reply. Provider HTTP failures surface separately as retryable errors. [Tool loop](../sabha/agent.py) · [Workspace tools](../sabha/demo_answers.py) · [Public deployment](demo-deployment.md)
 
 The microphone in Ask Sabha AI requests an NDJSON response. After the tools finish, the model streams the reply kind, source IDs, and up to three complete sentences. The server validates citations against fetched records before synthesis. Direct questions that the model classifies as outcome checks use application-generated wording for the cited work item. This wording comes from the current recorded status and cited resolved prerequisites, and preserves uncertainty about external completion. Other replies can start synthesis while the model writes the rest. The browser queues each MP3 clip through Web Audio and stops the queue when the user starts talking. The final event restores the full reply with links and replay. The API also supports a complete JSON response for existing voice clients. [Workspace answers](../sabha/demo_answers.py) · [Voice API](../sabha/demo_voice.py) · [Playback](../sabha/web_assets/reply-playback.mjs)
+
+### Live voice
+
+Ask Sabha AI opens on a call screen: an orb that shows whether Sabha is listening, thinking or speaking, a mic button that starts the call and then mutes and unmutes it, and a hang-up button. The chat is a transcript panel that slides in from the right when you open **Transcript**. It holds the written exchange, saved chats and a box for typing a question. Leaving Ask hangs up.
+
+Live voice is on whenever `OPENAI_API_KEY` is set. `SABHA_DEMO_REALTIME=0` turns it off. When it is off or unavailable, the same screen drives the Sarvam microphone described above, so a deployment with only a Sarvam key behaves as before. The browser talks to OpenAI's speech-to-speech model directly over WebRTC, so there is no separate transcription or speech step.
+
+1. **Handshake.** The browser opens the microphone, creates a WebRTC offer, and posts it to `POST /api/demos/{id}/realtime`. The server rejects anything that is not an audio offer, then forwards it to OpenAI together with a session it builds itself: the model, the voice, the Ask instructions plus a spoken-style addendum, and two read-only tools. The API key never reaches the browser, and the HTTP endpoint accepts no model, voice, instructions or tools from the caller.
+2. **Conversation.** Audio and events flow between the browser and the model. Turn detection and interruption are the model's own. The page reads the events to drive the orb and to build the transcript.
+3. **Lookups.** When the model needs a workspace fact it asks for `search_workspace` or `read_workspace_records`. The browser posts the call to `POST /api/demos/{id}/realtime/tools/{name}`. The server checks the arguments, runs the same tool code the Sarvam path uses against that run's records, and returns the result with the records it matched. The browser hands the result back. A session may make 12 lookups. If the user interrupts during a lookup, the result is filed but the model is not told to continue.
+4. **Limits.** A run gets `SABHA_REALTIME_SESSIONS_PER_RUN` sessions (default 3). Each lasts at most `SABHA_REALTIME_SESSION_SECONDS` (default 120): the page ends it on a timer, and the server asks OpenAI to hang up 15 seconds later as a backstop. Each session debits one unit from `SABHA_DEMO_VOICE_DAILY_LIMIT` for every 12 seconds it may last, which is 10 for Ask, and without that variable the day still allows 300 units, or 30 Ask sessions. A start that fails gives the run its session back, but the day's units stay spent.
+
+What differs from the Sarvam path:
+
+- **No check before the words are spoken.** The model speaks as it generates, so the server's validation of citations against fetched records does not apply. The instructions tell it to state only what a lookup returned. That is an instruction, not a check.
+- **A visitor can change the instructions.** The browser owns the data channel to the model, so someone with developer tools can send a `session.update` and change what the demo bot says. The server cannot lock a session, and the session time limit bounds the cost. Treat live voice as a demo of the capability, not a guarded surface. Closing that gap would take a server-side connection to the call that monitors and re-applies the session.
+- **"Retrieved sources", not "Sources".** The page lists the records the lookups returned. They show what the model had in front of it, not proof that it used them.
+- **Not saved.** Live turns appear in the transcript panel but not in the saved chat history, because the server never sees them.
+- **Cost.** Audio is billed per token and is far more expensive than the Sarvam chain. Set a spend cap on the OpenAI project; the per-run and daily limits bound the damage but do not replace it. Live sessions share the daily units with the Sarvam chain.
+- **Model.** The default is `gpt-realtime-2.1`. OpenAI's model page lists `gpt-realtime-2` as deprecated with a June 1, 2027 shutdown. `SABHA_REALTIME_MODEL` overrides it. Indian-language support is not confirmed for either.
+
+Verified: the handshake, the lookups, the limits and the page logic, with a fake provider and a fake peer connection (pytest, node tests, and the real server and page in a browser), and one real session against OpenAI run by hand. The session field shapes, the event names and the hang-up call (`POST /v1/realtime/calls/{call_id}/hangup`) match OpenAI's API reference. The hang-up is best effort: the timers live in memory, so a restart drops them, and a call the browser already ended may log a rejected hang-up.
+
+#### Live voice in the meeting room
+
+In a demo run's meeting room the same call makes Sabha AI the facilitator. The page becomes a call as well: the stage with its tiles and a live caption, a mic that joins and then mutes and unmutes, and **Leave** to hang up. The meeting panel (transcript, notes, actions, people and a box for typing) slides in from the **Chat** button. The room uses the call whenever live voice is available and the meeting is in Facilitator mode. Transcribe mode keeps the chain microphone, because Sabha AI stays silent there. **Start in chat** remains as a typed route, and without live voice the room is the one described earlier.
+
+The model on the call runs the standup by calling the room's own tools: `standup_update`, `standup_end`, `save_meeting_note`, the scratchpad, `give_floor`, and the Jira and GitLab tools while those connectors are on. The server builds the session itself, from the facilitator prompt with the room's facts and a spoken-style addendum, and `POST /api/demos/{id}/room-live/tools/{name}` runs each call against the room's real state. No server-side model reads the conversation, so these rules keep the room's checks in place:
+
+- **The record decides who is speaking.** A tool call is credited to the latest participant line in the transcript, and the page saves every line before a tool call is let through: what the visitor says (from the call's own transcription), what they type, what Sabha says, and what each teammate says. `standup_update` therefore still needs the right person's turn and a blocker that quotes what they said, and nothing a teammate says can make Sabha create a ticket.
+- **Teammates are simulated and have no voice on the call.** The server writes each teammate's line (`POST /room-live/teammates/{id}/line`) without a reaction from its own facilitator. The page shows the line as a caption and in the transcript, then tells the model on the call what was said (`Priya: …`), and the model reacts and decides who is next. A line nobody hears is given reading time first, about 0.8 s plus 0.26 s a word and never more than 6 s. A teammate who has an ElevenLabs voice is played through the page instead, with the microphone held so the call does not hear it.
+- **Turns wait for the call to be idle.** A teammate is asked for a line only when the model is not speaking, answering or about to answer. From the moment the model is told something it counts as busy until it starts to answer, or for three seconds.
+- **The quiet round.** After 12 seconds of silence the page asks the server to move the round on. The server does what the text room does and returns an event for the model to say.
+- **Open and resume.** The first tap opens the standup on the server with no model call and tells the model to welcome the group. Tapping again after Leave, or after a dropped call or the time limit, tells it where the standup was. Nothing moves on while nobody is on the call, unless the visitor chose the typed route.
+- **Typing.** A message typed during the call is saved as the person's, then said to the model.
+
+Limits. A room session lasts `SABHA_REALTIME_ROOM_SECONDS` (default 300) and costs 25 units. It shares the run's `SABHA_REALTIME_SESSIONS_PER_RUN` with Ask. A session may save 150 lines and make 60 tool calls, and each teammate line costs one unit of the run's own limit and one of the day's.
+
+What differs from the text room:
+
+- **No check on what is said.** As with Ask, the model speaks as it generates. The tools enforce the standup and ticket rules, but nothing checks the wording of what Sabha says aloud.
+- **She can speak when she should stay silent.** The instructions tell the model to say nothing while people talk to each other and to hand the floor over with `give_floor`. That is an instruction, so she may occasionally say something short instead.
+- **Speakers and echo.** The call relies on the browser's echo cancellation. A visitor on speakers may be heard twice; headphones avoid it.
+- **Teammates need the agent provider.** Their lines come from the server's own model, so a deployment without it can still have the call but no teammates.
+- **Saved.** Unlike Ask, what is said in the room is saved in the room's record, as it is in the text room.
+- **Same open data channel.** The browser could send a `session.update` here as well, so treat it as a demo and keep the spend cap in place.
+
+Verified: the server (pytest, with a fake provider), the page's ordering and recovery logic (node tests), and the real server and page in a browser with a scripted fake call: joining, the opening, teammate turns, a human's spoken line saved before the tool call that depends on it, a real ticket created and its card shown, mute, Leave, rejoining mid-standup, the quiet round, a dropped connection, the guided tour, the Chat slide-over at desktop and phone widths, and the unchanged room when live voice is off. Not verified: a real OpenAI session in the room, with real speech and real model decisions, and a teammate played with an ElevenLabs voice during a call.
 
 The browser's HttpOnly cookie scopes threads and their playback to one browser within a demo run. `demo_chats` stores thread metadata and `demo_chat_turns` links to the saved reply, question, citations, and topic IDs. The next question gets up to six turns from that thread and its most recent cited topics. Earlier messages provide conversational context. Workspace facts come from current tools. The demo discards temporary audio after transcription. `Server-Timing` reports Smart Turn, transcription, workspace agent, and time to speech headers separately. Each provider call uses the deployment's configured daily budget, including extra model rounds and answer composition. Live room requests share that deployment budget.
 

@@ -1,5 +1,5 @@
 import {
-  EXAMPLE_REQUEST, STORAGE_KEY, advance, currentStep, dismiss, onPage, onSignals, position, signalsFor, startOn,
+  EXAMPLE_REQUEST, STORAGE_KEY, advance, currentStep, dismiss, forCall, onPage, onSignals, position, signalsFor, startOn,
 } from "./tour-flow.mjs";
 
 const SEEN = "sabhaTourSeen";
@@ -79,12 +79,12 @@ function describe(step, popover) {
  * Shows the guided tour on one page. The tour continues across pages through sessionStorage, and a step that
  * waits for the visitor to act finishes by itself when `sync` reports that they have.
  */
-export function initTour(page, { mount, auto = false }) {
+export function initTour(page, { mount, auto = false, live = false }) {
   addStyles();
   let state = onPage(read(), page);
   let token = 0;
   let driver;
-  let context = {};
+  let context = { live };
 
   const button = document.createElement("button");
   button.type = "button";
@@ -109,7 +109,7 @@ export function initTour(page, { mount, auto = false }) {
     const mine = ++token;
     driver?.destroy();
     driver = undefined;
-    const step = currentStep(state, page);
+    const step = forCall(currentStep(state, page), context.live);
     if (!step) return;
     const Driver = await loadDriver().catch(() => null);
     if (!Driver || mine !== token) return;
@@ -178,13 +178,14 @@ export function initTour(page, { mount, auto = false }) {
   }
 
   function start() {
-    save(startOn(page));
+    // Begin after whatever the visitor has already done, so the tour never points at a form they filled in.
+    save(onSignals(startOn(page), signalsFor(page, context)));
     void show();
   }
 
   button.addEventListener("click", start);
   if (page === "admin") {
-    context = { hash: location.hash, askAnswered: false };
+    context = { ...context, hash: location.hash, askAnswered: false };
     window.addEventListener("hashchange", () => sync({ hash: location.hash }));
     document.addEventListener("sabha-tour", event => { if (event.detail === "ask-answered") sync({ askAnswered: true }); });
   }

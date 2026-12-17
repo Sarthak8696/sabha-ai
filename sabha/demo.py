@@ -19,6 +19,9 @@ from sabha.demo_voice import (_reserve_provider_starts, configured_daily_limit, 
 from sabha.demo_workspace import demo_tickets, demo_workspace_routes, project_blocker_status
 from sabha.followups import publish_dependency_followups, utc_now
 from sabha.providers.turn import end_of_turn, load_smart_turn
+from sabha.room_realtime import room_realtime_routes
+from sabha.realtime_voice import (SessionStarter, initialize_realtime, openai_call, openai_hangup,
+                                  realtime_availability, realtime_routes, realtime_settings)
 from sabha.storage.dashboard import PendingDependencies, WorkspaceDashboard, dashboard_item_id
 from sabha.storage.demo_records import PEOPLE, DemoRecords
 from sabha.storage.rooms import RoomNotFound, RoomStore
@@ -40,7 +43,7 @@ logger = logging.getLogger(__name__)
 
 def create_demo_app(store=None, poll_seconds=0.3, *, voice_enabled=None, model=configured_model,
                     transcribe=configured_transcriber, speech=configured_speech, score_turn=end_of_turn,
-                    teammate_voices=None):
+                    teammate_voices=None, realtime_enabled=None, realtime_call=None, realtime_hangup=None):
     if store is None:
         data = Path(os.getenv("SABHA_DATA_DIR", ".sabha"))
         store = RoomStore(data / "competition-demo.sqlite3")
@@ -50,7 +53,9 @@ def create_demo_app(store=None, poll_seconds=0.3, *, voice_enabled=None, model=c
         if os.getenv("SABHA_DEMO_VOICE") == "1":
             disabled_reason = demo_voice_configuration_issue()
             voice_enabled = disabled_reason is None
-    daily_limit = configured_daily_limit() if voice_enabled else None
+    realtime_on, realtime_reason = realtime_availability(realtime_enabled)
+    realtime = realtime_settings() if realtime_on else None
+    daily_limit = configured_daily_limit() if voice_enabled or realtime_on else None
     run_limit = configured_run_limit() if voice_enabled else None
 
     async def run_worker():
@@ -74,6 +79,7 @@ def create_demo_app(store=None, poll_seconds=0.3, *, voice_enabled=None, model=c
         store.initialize()
         DemoRecords.initialize(store)
         initialize_demo_voice(store)
+        initialize_realtime(store)
         if voice_enabled:
             initialize_run_units(store)
         worker = asyncio.create_task(run_worker())
@@ -102,6 +108,29 @@ def create_demo_app(store=None, poll_seconds=0.3, *, voice_enabled=None, model=c
         store, voice_enabled, lambda demo_id: demo_room_ids(store, demo_id)[REVIEW],
         lambda demo_id: question_state(store, demo_id), model, transcribe, speech, score_turn, daily_limit,
         disabled_reason=disabled_reason,
+    ))
+
+    key = os.getenv("OPENAI_API_KEY", "")
+    starter = SessionStarter(store, settings=realtime, daily_limit=daily_limit,
+                             open_call=realtime_call or openai_call(key),
+                             hang_up=realtime_hangup or openai_hangup(key)) if realtime_on else None
+    app.include_router(realtime_routes(
+        store, starter, enabled=realtime_on, disabled_reason=realtime_reason,
+        room_for_demo=lambda demo_id: demo_room_ids(store, demo_id)[REVIEW],
+        read_state=lambda demo_id: question_state(store, demo_id),
+    ))
+
+    def demo_rooms(demo_id):
+        """The room that holds a run's session counts, and the meeting room the live call runs."""
+        ids = demo_room_ids(store, demo_id)
+        if LIVE_ROOM not in ids:
+            raise HTTPException(404, "Demo run not found. Start a new run to continue.")
+        return ids[REVIEW], ids[LIVE_ROOM]
+
+    app.include_router(room_realtime_routes(
+        store, starter, enabled=realtime_on, disabled_reason=realtime_reason, rooms_for_demo=demo_rooms,
+        model=model, connectors=lambda room, workspace_id: build_demo_registry(room, workspace_id)
+        if workspace_id else None, run_limit=run_limit,
     ))
 
     @app.exception_handler(RoomNotFound)
