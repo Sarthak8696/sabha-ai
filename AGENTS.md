@@ -10,6 +10,6 @@
 - Check whether a request is directed at Sabha AI. Ask for clarification when the referenced topic is ambiguous. Show the conversation excerpt behind each draft.
 - Require approval before creating an issue. Make approval safe to retry.
 - Use fictional meeting data in public demos and tests. Keep credentials and private meeting data out of the repository and Evidence Pack.
-- Record lifecycle decisions, verification results, and the Codex model and reasoning effort when known. Record Sabha AI runtime model evaluations separately.
+- Record lifecycle decisions, verification results, and the Codex model and reasoning effort when known. Add a row to [the Codex session log](docs/codex-session-log.md) for every session, copying the settings from the run header and writing `unknown` when it is not shown. Record Sabha AI runtime model evaluations separately.
 - Maintain [the design checklist](docs/design-checklist.md) as requirements evolve. Check off an item once its behavior has been verified.
 - Update [the architecture document](docs/architecture.md), including the affected Mermaid diagrams, in the same change as any new module boundary, data flow, provider default, or persistence change. Describe planned components in the design checklist.

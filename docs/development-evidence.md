@@ -154,3 +154,17 @@ In an isolated facilitator room, the browser fed fictional recorded speech throu
 The live Sarvam replay exposed a contradictory direct answer. Sabha AI cited the Checkout ticket and said the outcome was unconfirmed, but also claimed it had not shipped. The workspace had no evidence either way. The model now identifies direct outcome checks in its structured reply. The application uses the scoped records to state the recorded readiness and build the same answer for chat and speech. The first fix repeated Checkout when the model selected its ticket and blocker separately and omitted the resolved prerequisite. The final fix canonicalizes those two records, follows persisted prerequisite links, and adds the supporting citation before returning or speaking the answer. The HTTP regression supplies a contradictory model answer and asserts the saved facts are the only words sent to synthesis. Other free-form replies still receive citation validation and depend on the model for factual phrasing. [Outcome logic](../sabha/demo_answers.py) · [Chat and voice regression](../tests/test_demo_voice.py)
 
 Three fresh local runs using Sarvam each passed all seven typed checks. These covered both blockers before resolution, readiness and external outcome after resolution, a comparison with Payments, and ownership of the support handoff. The isolated Postgres suite passed all 67 Python tests and all six browser turn and playback tests. A fresh Chromium session opened the blue workspace, followed its demo room link, and confirmed the room uses charcoal surfaces and violet controls. This review used Codex in the workspace. Its exact model variant and reasoning effort were unavailable in this session. [Runtime replay evaluator](../scripts/rehearse_demo_questions.py) · [Verification workflow](../.github/workflows/verify.yml)
+
+### Independent check of the hosted demo, December 17
+
+This check ran after the hosted service was redeployed from `v0.2.0`. It was run with Claude Code (Claude Sonnet 5.5; the reasoning effort was not shown in the session), not Codex, so it has no row in [the Codex session log](codex-session-log.md). It used a clean export of the `v0.2.0` tag and fictional data only.
+
+| Check | Result |
+| --- | --- |
+| Hosted files against `v0.2.0` | Eight static files matched byte for byte. Before the redeploy the service ran `5288871`, and five of the files compared differed from `v0.2.0`. |
+| Tests from the clean export | 60 Python tests passed and 7 were skipped for lack of Postgres. All 6 JavaScript tests passed. |
+| CI | The verification workflow succeeded on each of the last eight pushes to `main`. |
+| Typed questions on the hosted demo | Four questions returned HTTP 200 with cited sources in 4.0 to 4.6 s. They covered Checkout status, whether it shipped, the next step after resolving Staging access, and a Checkout and Payments comparison. |
+| Run isolation | Resolving Staging access in one run moved only that run's Checkout task to **Ready to verify**. A second run stayed waiting. An unknown run ID returned 404, and so did `/api/workspaces` and `/admin/api/session`. |
+
+Not covered: spoken questions, a physical microphone, and chat isolation between browsers on the hosted service. The typed route does not create saved chats, and the repository tests cover that isolation. One answer had a muddled clause: the comparison said Checkout "can proceed once staging access is marked resolved" just after saying it was already marked resolved.
