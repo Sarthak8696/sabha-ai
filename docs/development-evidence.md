@@ -158,3 +158,16 @@ Three fresh local runs using Sarvam each passed all seven typed checks. These co
 ### Guided tour integration
 
 The immersive meeting and tracker work was reconciled with the current workspace chat and streaming speech paths. The demo tour identifies its simulated teammates and simulated tracker integrations. Tracker requests call demo tools and persist their records in the isolated workspace. Local verification passed 181 Python tests with Postgres and 25 JavaScript tests, including tour progression and speech interruption. In a browser, the tour opened on the dashboard and advanced to the next step, and the meeting room loaded. A fresh live Sarvam typed replay passed six of seven checks. On the comparison question, the response incorrectly described Checkout as blocked after staging access was marked resolved. This remains an observed model reliability gap. Physical microphone and full hosted tour verification remain open. [Replay script](../scripts/rehearse_demo_questions.py)
+### Independent check of the hosted demo, December 17
+
+This check ran after the hosted service was redeployed from `v0.2.0`. It was run with Claude Code (Claude Sonnet 5.5; the reasoning effort was not shown in the session), not Codex, so it has no row in [the Codex session log](codex-session-log.md). It used a clean export of the `v0.2.0` tag and fictional data only.
+
+| Check | Result |
+| --- | --- |
+| Hosted files against `v0.2.0` | Eight static files matched byte for byte. Before the redeploy the service ran `5288871`, and five of the files compared differed from `v0.2.0`. |
+| Tests from the clean export | 60 Python tests passed and 7 were skipped for lack of Postgres. All 6 JavaScript tests passed. |
+| CI | The verification workflow succeeded on each of the last eight pushes to `main`. |
+| Typed questions on the hosted demo | Four questions returned HTTP 200 with cited sources in 4.0 to 4.6 s. They covered Checkout status, whether it shipped, the next step after resolving Staging access, and a Checkout and Payments comparison. |
+| Run isolation | Resolving Staging access in one run moved only that run's Checkout task to **Ready to verify**. A second run stayed waiting. An unknown run ID returned 404, and so did `/api/workspaces` and `/admin/api/session`. |
+
+Not covered: spoken questions, a physical microphone, and chat isolation between browsers on the hosted service. The typed route does not create saved chats, and the repository tests cover that isolation. One answer had a muddled clause: the comparison said Checkout "can proceed once staging access is marked resolved" just after saying it was already marked resolved.

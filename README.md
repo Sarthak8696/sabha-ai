@@ -10,12 +10,18 @@ At work, I’ve seen facilitators asked to lead meetings without the context to 
 
 Start at the **workspace dashboard**. Each run opens a fictional launch workspace with tickets, meeting transcripts, decisions, and linked blockers.
 
+**Live demo:** [sabha-ai-production.up.railway.app](https://sabha-ai-production.up.railway.app). Each visit opens its own fictional workspace, and no sign-in is needed. Allow microphone access for spoken questions.
+
+To run it yourself:
+
 ```sh
 python3 -m pip install -r requirements-web.txt
 SABHA_DEMO_VOICE=1 python3 -m uvicorn sabha.demo:app --host 127.0.0.1 --port 8001
 ```
 
 Open [the local dashboard](http://127.0.0.1:8001). The first visit starts a guided tour that highlights what to click next. Select **Tour** to start it again. Set the provider keys in the server environment to enable the meeting and spoken or typed questions (see [the demo settings](docs/local-operations.md#run-the-workspace-demo-with-a-full-meeting)). The dashboard and fictional records are browsable without a key.
+
+To use OpenAI instead of Sarvam, set `OPENAI_API_KEY`, `SABHA_AGENT_PROVIDER=openai`, `SABHA_STT_PROVIDER=openai`, and `SABHA_TTS_PROVIDER=openai` before starting Uvicorn. [Provider options](docs/local-operations.md)
 
 1. **Integrations** lists the simulated Jira and GitLab connectors available in the demo. They save records to the fictional workspace. Switch one off and Sabha AI loses that tool in the meeting.
 2. **Ask Sabha AI** opens a separate question view with text and microphone input. Ask “What’s the status of the Checkout rollout?” and follow its sources to the ticket or meeting excerpt.
