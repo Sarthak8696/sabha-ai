@@ -208,6 +208,7 @@ body[data-admin-panel="ask"] :is(.content, #console) { max-width: none; margin: 
 .ask-status { min-height: 1.2rem; }
 .ask-error { color: var(--error); }
 .ask-error:empty { display: none; }
+.ask-fresh-run { display: block; margin: .5rem auto 0; min-height: 2.25rem; padding: .4rem 1rem; border: 1px solid var(--action-border); border-radius: 999px; background: var(--action); color: var(--on-action); font: inherit; font-weight: 600; cursor: pointer; }
 
 @media (max-height: 520px) {
   .ask-welcome { padding-block: 1rem; }

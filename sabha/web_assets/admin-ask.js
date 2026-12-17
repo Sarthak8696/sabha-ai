@@ -1,6 +1,13 @@
 import { setupDemoVoice } from "./demo-voice.js";
 import { setupRealtimeVoice } from "./admin-realtime.js";
+import { offersFreshRun, startFreshRun } from "./fresh-run.mjs";
 import { LIVE_REPLY_TYPE, voiceEvents } from "./live-voice.mjs";
+
+function failure(response, detail, fallback) {
+  const failed = new Error(typeof detail === "string" ? detail : fallback);
+  failed.limit = response.headers.get("X-Sabha-Limit");
+  return failed;
+}
 
 function element(tag, className, text) {
   const node = document.createElement(tag);
@@ -52,16 +59,28 @@ export function workspaceQuestions({ demoId, openRecord }) {
   async function request(path, options) {
     const response = await fetch(path, options);
     const result = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(typeof result.detail === "string" ? result.detail : "Couldn’t send this question.");
+    if (!response.ok) throw failure(response, result.detail, "Couldn’t send this question.");
     return result;
   }
 
   const base = () => `/api/demos/${encodeURIComponent(demoId())}`;
   const selectionKey = () => `sabhaDemoChat:${demoId()}`;
-  const showError = value => {
-    error.textContent = value?.message ?? "";
-    callError.textContent = value?.message ?? "";
-  };
+  function freshRunButton() {
+    const fresh = element("button", "ask-fresh-run", "Start a new demo run");
+    fresh.type = "button";
+    fresh.addEventListener("click", () => startFreshRun({
+      storage: { removeItem: key => localStorage.removeItem(key) },
+      navigate: path => location.assign(path),
+    }));
+    return fresh;
+  }
+  function showError(value) {
+    error.replaceChildren(value?.message ?? "");
+    callError.replaceChildren(value?.message ?? "");
+    if (!offersFreshRun(value?.limit)) return;
+    error.append(freshRunButton());
+    callError.append(freshRunButton());
+  }
   function canAsk() {
     if (!available) availability.focus({ preventScroll: true });
     return available && !switching;
@@ -139,7 +158,7 @@ export function workspaceQuestions({ demoId, openRecord }) {
         const response = await fetch(`${base()}/voice`, { method: "POST", headers: { ...headers, Accept: LIVE_REPLY_TYPE }, body, signal });
         if (!response.ok) {
           const { detail } = await response.json().catch(() => ({}));
-          throw new Error(typeof detail === "string" ? detail : "Couldn’t send this question.");
+          throw failure(response, detail, "Couldn’t send this question.");
         }
         if (!response.body || !response.headers.get("Content-Type")?.startsWith(LIVE_REPLY_TYPE)) {
           const reply = await response.json();

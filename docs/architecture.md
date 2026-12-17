@@ -14,6 +14,7 @@ flowchart TB
         DashboardUI["admin-dashboard.js · live overview, blockers, notes, and ticket views"]
         DemoVoiceUI["admin-ask.js and demo-voice.js · call screen, transcript panel and speech activity"]
         RealtimeUI["admin-realtime.js and realtime-voice.mjs · the live call: mic, mute and hang up over WebRTC"]
+        FreshRun["fresh-run.mjs · starts a new demo run when this run's questions are used up"]
         Brand["brand.css and icons.svg · workspace palette, typography, waveform, and icons"]
         Tour["tour.js and tour-flow.mjs · guided tour with session progress"]
         DemoPalette["demo-theme.css · charcoal and violet meeting palette"]
@@ -24,6 +25,7 @@ flowchart TB
         Capture --> VAD --> UI
         UI --> Player
         VAD --> DemoVoiceUI --> Player
+        DemoVoiceUI --> FreshRun
         Portal --- Appearance
         Portal --> DashboardUI
         UI --- Brand --- Portal

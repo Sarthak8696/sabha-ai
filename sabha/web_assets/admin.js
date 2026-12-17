@@ -1,6 +1,7 @@
 import { meetingLibrary } from "./admin-meetings.js";
 import { workspaceDashboard } from "./admin-dashboard.js";
 import { workspaceQuestions } from "./admin-ask.js";
+import { RUN_KEY } from "./fresh-run.mjs";
 import { brandGlyph, brandKinds } from "./brand-glyph.js";
 import { initTour } from "./tour.js";
 
@@ -242,7 +243,7 @@ async function loadSession() {
     }
     let workspace;
     if (!demoId) {
-      try { demoId = localStorage.getItem("sabhaDemoRun"); } catch { /* Storage may be restricted. */ }
+      try { demoId = localStorage.getItem(RUN_KEY); } catch { /* Storage may be restricted. */ }
       if (demoId) {
         try { workspace = await request(""); }
         catch (error) {
@@ -261,7 +262,7 @@ async function loadSession() {
     url.searchParams.set("run", demoId);
     history.replaceState(null, "", url);
     try {
-      if (!requestedDemo || !localStorage.getItem("sabhaDemoRun")) localStorage.setItem("sabhaDemoRun", demoId);
+      if (!requestedDemo || !localStorage.getItem(RUN_KEY)) localStorage.setItem(RUN_KEY, demoId);
     } catch { /* Storage may be restricted. */ }
     workspaces = [workspace];
     workspacePicker.replaceChildren(new Option(workspace.name, workspace.id));

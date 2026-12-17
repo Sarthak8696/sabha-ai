@@ -33,6 +33,10 @@ MAX_QUESTION_BYTES = SAMPLE_RATE * MAX_QUESTION_SECONDS * 2 + 4096
 MAX_QUESTION_CHARACTERS = 700
 QUESTIONS_PER_RUN = 12
 PLAYS_PER_REPLY = 5
+# Says which limit a 429 hit, so the page knows whether a fresh run would help.
+LIMIT_RUN = {"X-Sabha-Limit": "run"}
+LIMIT_DAY = {"X-Sabha-Limit": "day"}
+LIMIT_REPLY = {"X-Sabha-Limit": "reply"}
 PreviousTopics = Annotated[str, Header(alias="X-Sabha-Topics", max_length=300)]
 ChatId = Annotated[UUID | None, Header(alias="X-Sabha-Chat")]
 BROWSER_COOKIE = "sabha_demo_browser"
@@ -93,7 +97,8 @@ def _reserve_provider_starts(room, limit, amount):
         WHERE daily.starts + excluded.starts <= ? RETURNING starts""",
                          (day, amount, amount, limit, limit)).fetchone()
     if usage is None:
-        raise HTTPException(429, "The demo has reached today’s voice limit. You can still explore the release board.")
+        raise HTTPException(429, "The demo has reached today’s voice limit. You can still explore the release board.",
+                            headers=LIMIT_DAY)
 
 
 def _reserve_question(store, room_id, daily_limit, provider_starts):
@@ -101,7 +106,7 @@ def _reserve_question(store, room_id, daily_limit, provider_starts):
     with store.turn(room_id) as room:
         count, = room.execute(f"SELECT COUNT(*) FROM {table} WHERE room_id = ?", (room_id,)).fetchone()
         if count >= QUESTIONS_PER_RUN:
-            raise HTTPException(429, "This demo run has reached its voice question limit.")
+            raise HTTPException(429, f"This demo run has used all {QUESTIONS_PER_RUN} of its questions.", headers=LIMIT_RUN)
         _reserve_provider_starts(room, daily_limit, provider_starts)
         reply_id = str(uuid4())
         room.execute(f"INSERT INTO {table} (room_id, id) VALUES (?, ?)", (room_id, reply_id))
@@ -120,7 +125,7 @@ def _reply_text(store, chats, room_id, reply_id, browser, daily_limit):
             raise HTTPException(404, "Spoken reply not found in this demo run.")
         answer, plays = reply
         if plays >= PLAYS_PER_REPLY:
-            raise HTTPException(429, "This reply has reached its playback limit.")
+            raise HTTPException(429, "This reply has reached its playback limit.", headers=LIMIT_REPLY)
         _reserve_provider_starts(room, daily_limit, 1)
         room.execute(f"UPDATE {table} SET plays = plays + 1 WHERE room_id = ? AND id = ?", (room_id, reply_id))
         return answer
@@ -186,7 +191,7 @@ def demo_voice_routes(store, enabled, room_for_demo, read_demo, model, transcrib
         try:
             return chats.create(room_id, browser_id(request, response))
         except ChatLimitReached:
-            raise HTTPException(429, "This demo run has reached its chat limit.") from None
+            raise HTTPException(429, "This demo run has reached its chat limit.", headers=LIMIT_RUN) from None
 
     @router.get("/api/demos/{demo_id}/chats/{chat_id}")
     def get_chat(demo_id: UUID, chat_id: UUID, request: Request, response: Response):

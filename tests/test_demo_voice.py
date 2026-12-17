@@ -580,6 +580,26 @@ class DemoVoiceTests(unittest.TestCase):
             self.assertEqual(client.post(route + "/ask", json={"text": "How is Checkout?"}).status_code, 429)
             self.assertEqual(len(self.captured), 1)
 
+    def test_a_used_up_run_says_a_fresh_run_would_help(self):
+        with patch("sabha.demo_voice.QUESTIONS_PER_RUN", 1), self.client(True) as client:
+            route = "/api/demos/" + client.post("/api/demos").json()["id"]
+            self.assertEqual(client.post(route + "/ask", json={"text": "How is Checkout?"}).status_code, 200)
+            blocked = client.post(route + "/ask", json={"text": "How is Checkout?"})
+            self.assertEqual(blocked.status_code, 429)
+            self.assertEqual(blocked.headers["X-Sabha-Limit"], "run")
+            self.assertEqual(blocked.json()["detail"], "This demo run has used all 1 of its questions.")
+            fresh = "/api/demos/" + client.post("/api/demos").json()["id"]
+            self.assertEqual(client.post(fresh + "/ask", json={"text": "How is Checkout?"}).status_code, 200)
+
+    def test_the_daily_limit_says_a_fresh_run_would_not_help(self):
+        with patch.dict("os.environ", {"SABHA_DEMO_VOICE_DAILY_LIMIT": "4"}), self.client(True) as client:
+            first = "/api/demos/" + client.post("/api/demos").json()["id"]   # one question uses the day's four units
+            self.assertEqual(client.post(first + "/ask", json={"text": "How is Checkout?"}).status_code, 200)
+            other = "/api/demos/" + client.post("/api/demos").json()["id"]
+            blocked = client.post(other + "/ask", json={"text": "How is Checkout?"})
+            self.assertEqual(blocked.status_code, 429)
+            self.assertEqual(blocked.headers["X-Sabha-Limit"], "day")
+
     def test_daily_provider_budget_covers_spoken_questions_and_speech_across_restarts(self):
         with patch.dict("os.environ", {"SABHA_DEMO_VOICE_DAILY_LIMIT": "6"}):
             with self.client(True) as client:

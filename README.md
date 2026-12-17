@@ -70,7 +70,7 @@ Generate the same meeting lines with multiple Sarvam voices using the [voice aud
 ```sh
 python3 -m pip install -e '.[web,test,postgres]' pytest
 python3 -m pytest -q
-node --test tests/turn-detection.test.mjs tests/room-logic.test.mjs tests/tour-flow.test.mjs tests/realtime-voice.test.mjs
+node --test tests/turn-detection.test.mjs tests/room-logic.test.mjs tests/tour-flow.test.mjs tests/realtime-voice.test.mjs tests/room-live.test.mjs tests/fresh-run.test.mjs tests/brand-glyph.test.mjs
 ```
 
 The test suite covers the browser room, extraction, connector behavior, and retry-safe follow-ups. Workspace tests that need Postgres run when `SABHA_TEST_CONTROL_DSN` points to an isolated test database.
