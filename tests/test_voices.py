@@ -8,8 +8,10 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
+from sabha import web
 from sabha.demo import create_demo_app
 from sabha.demo_voice import demo_voice_configuration_issue
 from sabha.storage.rooms import RoomStore
@@ -64,6 +66,52 @@ class VoiceConfigurationTests(unittest.TestCase):
             self.assertIsNone(demo_voice_configuration_issue())
         with patch.dict("os.environ", {**env, "ELEVENLABS_API_KEY": ""}, clear=True):
             self.assertIn("ELEVENLABS_API_KEY", demo_voice_configuration_issue())
+
+
+class OpenAITeammateVoiceTests(unittest.TestCase):
+    def test_a_teammate_is_spoken_in_their_openai_voice_whichever_provider_speaks_for_sabha(self):
+        env = {"SABHA_TTS_PROVIDER": "sarvam", "SARVAM_API_KEY": "s", "OPENAI_API_KEY": "k"}
+        with patch.dict("os.environ", env, clear=True), patch("sabha.providers.speech.urlopen") as request:
+            configured_speech("Hello.", voice="openai:coral")
+        sent = request.call_args.args[0]
+        self.assertEqual(sent.full_url, "https://api.openai.com/v1/audio/speech")
+        self.assertEqual(json.loads(sent.data)["voice"], "coral")
+
+    def test_sabha_keeps_her_own_openai_voice(self):
+        with patch.dict("os.environ", {"SABHA_TTS_PROVIDER": "openai", "OPENAI_API_KEY": "k"}, clear=True), \
+                patch("sabha.providers.speech.urlopen") as request:
+            configured_speech("Hello.")
+        self.assertEqual(json.loads(request.call_args.args[0].data)["voice"], "ash")
+
+    def test_an_openai_teammate_voice_needs_the_openai_key(self):
+        with patch.dict("os.environ", {"SABHA_TTS_PROVIDER": "sarvam", "SARVAM_API_KEY": "s"}, clear=True), \
+                self.assertRaises(HTTPException) as refused:
+            configured_speech("Hello.", voice="openai:coral")
+        self.assertEqual(refused.exception.status_code, 503)
+        self.assertIn("OPENAI_API_KEY", refused.exception.detail)
+
+    def test_each_demo_teammate_gets_a_different_openai_voice_that_is_not_sabhas(self):
+        voices = web.configured_teammate_voices({"OPENAI_API_KEY": "k"})
+        self.assertEqual(set(voices), {"maya", "priya", "lee", "aarav"})
+        self.assertEqual(len(set(voices.values())), 4)
+        self.assertTrue(all(voice.startswith("openai:") for voice in voices.values()))
+        self.assertFalse({"openai:ash", "openai:marin"} & set(voices.values()))
+
+    def test_there_are_no_teammate_voices_without_a_key_or_when_switched_off(self):
+        self.assertEqual(web.configured_teammate_voices({}), {})
+        self.assertEqual(web.configured_teammate_voices({"OPENAI_API_KEY": "k", "SABHA_TEAMMATE_VOICES": "off"}), {})
+
+    def test_elevenlabs_voices_are_used_instead_when_it_speaks_for_sabha(self):
+        env = {"SABHA_TTS_PROVIDER": "elevenlabs", "ELEVENLABS_TEAMMATE_VOICE_IDS": "maya=abc", "OPENAI_API_KEY": "k"}
+        self.assertEqual(web.configured_teammate_voices(env), {"maya": "abc"})
+
+    def test_openai_teammate_voices_can_be_overridden_and_bad_ones_are_refused(self):
+        voices = web.configured_teammate_voices({"OPENAI_API_KEY": "k", "OPENAI_TEAMMATE_VOICES": " Maya=sage , sam=onyx "})
+        self.assertEqual((voices["maya"], voices["sam"]), ("openai:sage", "openai:onyx"))
+        self.assertEqual(voices["priya"], web.configured_teammate_voices({"OPENAI_API_KEY": "k"})["priya"])
+        for bad in ("maya", "=sage", "maya=", "maya=robot"):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "OPENAI_TEAMMATE_VOICES"):
+                web.configured_teammate_voices({"OPENAI_API_KEY": "k", "OPENAI_TEAMMATE_VOICES": bad})
 
 
 class SpokenLineTests(unittest.TestCase):
@@ -130,6 +178,27 @@ class SpokenLineTests(unittest.TestCase):
     def test_no_voices_are_offered_when_none_are_configured(self):
         with self.client({}) as client:
             run, room_id, state, lines = self.meeting(client)
+        self.assertEqual(state["voiced_participants"], [])
+
+    def demo(self, **options):
+        model = Model()
+        return TestClient(create_demo_app(self.store, poll_seconds=0.02, model=lambda: model, realtime_enabled=False,
+                                          transcribe=lambda path: "", speech=self.speak, score_turn=bool, **options))
+
+    def test_the_demo_gives_every_teammate_an_openai_voice_when_voice_is_on(self):
+        with patch.dict("os.environ", {"OPENAI_API_KEY": "k"}, clear=True), self.demo(voice_enabled=True) as client:
+            run, room_id, state, lines = self.meeting(client)
+            client.get(f"/api/rooms/{room_id}/messages/{lines['teammate']}/speech", params={"demoRun": run})
+        teammates = {person["id"] for person in state["participants"] if person.get("kind") == "teammate"}
+        self.assertEqual(len(teammates), 4)
+        self.assertEqual(set(state["voiced_participants"]), teammates)
+        self.assertEqual(self.spoken[-1], ("I will have the staging result by noon.", "openai:coral"))
+
+    def test_the_demo_offers_no_teammate_voices_when_voice_is_off(self):
+        with patch.dict("os.environ", {"OPENAI_API_KEY": "k"}, clear=True), self.demo(voice_enabled=False) as client:
+            run = client.post("/api/demos").json()["id"]
+            joined = client.post(f"/api/demos/{run}/join", json={"name": "Alex"}).json()
+            state = client.get(f"/api/rooms/{joined['room_id']}", params={"demoRun": run}).json()
         self.assertEqual(state["voiced_participants"], [])
 
 

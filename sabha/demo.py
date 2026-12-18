@@ -25,7 +25,8 @@ from sabha.realtime_voice import (SessionStarter, initialize_realtime, openai_ca
 from sabha.storage.dashboard import PendingDependencies, WorkspaceDashboard, dashboard_item_id
 from sabha.storage.demo_records import PEOPLE, DemoRecords
 from sabha.storage.rooms import RoomNotFound, RoomStore
-from sabha.web import BrowserAssets, configured_model, configured_speech, configured_transcriber, create_app
+from sabha.web import (BrowserAssets, configured_model, configured_speech, configured_teammate_voices,
+                       configured_transcriber, create_app)
 
 
 ASSETS = Path(__file__).with_name("web_assets")
@@ -53,6 +54,9 @@ def create_demo_app(store=None, poll_seconds=0.3, *, voice_enabled=None, model=c
         if os.getenv("SABHA_DEMO_VOICE") == "1":
             disabled_reason = demo_voice_configuration_issue()
             voice_enabled = disabled_reason is None
+    if teammate_voices is None:
+        # A teammate's line is spoken through the same metered speech endpoint, so it needs voice on.
+        teammate_voices = configured_teammate_voices() if voice_enabled else {}
     realtime_on, realtime_reason = realtime_availability(realtime_enabled)
     realtime = realtime_settings() if realtime_on else None
     daily_limit = configured_daily_limit() if voice_enabled or realtime_on else None

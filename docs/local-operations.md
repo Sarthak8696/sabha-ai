@@ -64,9 +64,11 @@ Open `http://127.0.0.1:8001`. The first visit starts the tour. Select **Tour** t
 | `SABHA_REALTIME_MODEL`, `SABHA_REALTIME_VOICE` | The live voice model (default `gpt-realtime-2.1`) and voice (default `marin`). |
 | `SABHA_REALTIME_SESSION_SECONDS`, `SABHA_REALTIME_ROOM_SECONDS` | How long one live session may last in Ask Sabha AI (default 120, limit 600) and in the meeting room (default 300, limit 900). |
 | `SABHA_REALTIME_SESSIONS_PER_RUN` | Live sessions one run may start, Ask and the room together. The default is 3. A session costs one unit of `SABHA_DEMO_VOICE_DAILY_LIMIT` for every 12 seconds it may last, so 10 for an Ask session and 25 for a room session. The daily limit defaults to 300 for live voice when it is not set. |
-| `ELEVENLABS_TEAMMATE_VOICE_IDS` | Optional voices for simulated teammates, such as `maya=VOICE_ID,priya=VOICE_ID`. A teammate without a voice stays text only. The free plan only allows premade voices. |
+| `SABHA_TEAMMATE_VOICES` | In the demo, with voice on, the simulated teammates speak whenever `OPENAI_API_KEY` is set (or in their ElevenLabs voices when `SABHA_TTS_PROVIDER=elevenlabs`). Set it to `off` to keep them to captions. |
+| `OPENAI_TEAMMATE_VOICES` | Optional OpenAI voices for the simulated teammates, such as `maya=sage,lee=onyx`. The defaults are Maya `coral`, Priya `shimmer`, Lee `verse` and Aarav `echo`, all different from Sabha AI's. Each spoken line costs one unit. |
+| `ELEVENLABS_TEAMMATE_VOICE_IDS` | Optional ElevenLabs voices for simulated teammates, such as `maya=VOICE_ID,priya=VOICE_ID`, used only when `SABHA_TTS_PROVIDER=elevenlabs`. A teammate without a voice stays text only. The free plan only allows premade voices. |
 
-Only Sabha AI speaks by default. Rotate any key that has appeared in a chat, a log, or a shared screen.
+Outside the demo only Sabha AI speaks by default. Rotate any key that has appeared in a chat, a log, or a shared screen.
 
 ### Try proactive blocker follow-ups
 

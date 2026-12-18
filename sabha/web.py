@@ -132,8 +132,44 @@ def teammate_voice_ids(environ=None):
     return voices
 
 
+# A teammate's voice is an opaque string handed to `speech`. "openai:<name>" means an OpenAI speech voice, which
+# works whichever provider speaks for Sabha AI; anything else is an ElevenLabs voice id.
+OPENAI_VOICE_PREFIX = "openai:"
+OPENAI_VOICES = frozenset({"alloy", "ash", "ballad", "cedar", "coral", "echo", "fable", "marin", "nova", "onyx",
+                           "sage", "shimmer", "verse"})
+# Four different voices, none of them Sabha AI's own (ash for typed replies, marin on the live call).
+OPENAI_TEAMMATE_VOICES = {"maya": "coral", "priya": "shimmer", "lee": "verse", "aarav": "echo"}
+
+
+def openai_teammate_voices(environ):
+    """The demo teammates' OpenAI voices, with OPENAI_TEAMMATE_VOICES="maya=sage,lee=onyx" changing any of them."""
+    voices = dict(OPENAI_TEAMMATE_VOICES)
+    for pair in filter(None, (part.strip() for part in environ.get("OPENAI_TEAMMATE_VOICES", "").split(","))):
+        name, _, voice = (part.strip().casefold() for part in pair.partition("="))
+        if not name or voice not in OPENAI_VOICES:
+            raise ValueError("Set OPENAI_TEAMMATE_VOICES like maya=sage,lee=onyx, using OpenAI voices: "
+                             + ", ".join(sorted(OPENAI_VOICES)) + ".")
+        voices[name] = voice
+    return {name: OPENAI_VOICE_PREFIX + voice for name, voice in voices.items()}
+
+
+def configured_teammate_voices(environ=None):
+    """Who speaks for the demo's simulated teammates: ElevenLabs when it speaks for Sabha AI too, else OpenAI
+    whenever its key is set. SABHA_TEAMMATE_VOICES=off keeps them to captions."""
+    environ = os.environ if environ is None else environ
+    if environ.get("SABHA_TEAMMATE_VOICES", "").strip().lower() == "off":
+        return {}
+    if environ.get("SABHA_TTS_PROVIDER") == "elevenlabs":
+        return teammate_voice_ids(environ)
+    return openai_teammate_voices(environ) if environ.get("OPENAI_API_KEY") else {}
+
+
 def configured_speech(text, voice=None):
     provider = os.getenv("SABHA_TTS_PROVIDER", "sarvam")
+    if voice and voice.startswith(OPENAI_VOICE_PREFIX):
+        if not (key := os.getenv("OPENAI_API_KEY")):
+            raise HTTPException(503, "Set OPENAI_API_KEY for spoken replies.")
+        return OpenAIVoice(key).open_audio(text, voice[len(OPENAI_VOICE_PREFIX):])
     if provider == "sarvam" and (key := os.getenv("SARVAM_API_KEY")):
         try:
             voice = SarvamSpeech.from_environment(key)

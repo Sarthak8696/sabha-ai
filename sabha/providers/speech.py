@@ -165,9 +165,9 @@ class OpenAIVoice:
         with urlopen(request, timeout=30) as response:
             return without_prompt_echo(json.load(response)["text"].strip(), prompt)
 
-    def open_audio(self, text: str):
+    def open_audio(self, text: str, voice: str = "ash"):
         request = Request("https://api.openai.com/v1/audio/speech", data=json.dumps({
-            "model": "gpt-4o-mini-tts", "voice": "ash", "input": text,
+            "model": "gpt-4o-mini-tts", "voice": voice, "input": text,
             "speed": 1.2, "response_format": "mp3",
             "instructions": "Brisk, clear, and conversational. Use short natural pauses.",
         }).encode(), headers={**self.authorization, "Content-Type": "application/json"})
