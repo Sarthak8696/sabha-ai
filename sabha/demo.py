@@ -164,7 +164,7 @@ def create_demo_app(store=None, poll_seconds=0.3, *, voice_enabled=None, model=c
     @app.post("/api/demos", status_code=201)
     def start_demo():
         demo_id = str(uuid4())
-        store.create(workspace_id=demo_id, title=LIVE_ROOM, participants=[
+        room = store.create(workspace_id=demo_id, title=LIVE_ROOM, participants=[
             {"name": name, "kind": "teammate", "person_id": person_id, "role": role}
             for person_id, name, role, _ in PEOPLE])
         review = store.create(workspace_id=demo_id, title=REVIEW)
@@ -182,7 +182,7 @@ def create_demo_app(store=None, poll_seconds=0.3, *, voice_enabled=None, model=c
         ):
             board.mark(record_fixture_note(store, delivery, text, speaker, text, kind="note"), True)
         DemoRecords(store, demo_id).bootstrap(store.workspace_meeting(demo_id, review)["created_at"])
-        return {"id": demo_id}
+        return {"id": demo_id, "room_id": room}
 
     @app.post("/api/demos/{demo_id}/join")
     def join_demo(demo_id: UUID, request: JoinRequest):

@@ -1,7 +1,7 @@
 import { meetingLibrary } from "./admin-meetings.js";
 import { workspaceDashboard } from "./admin-dashboard.js";
 import { workspaceQuestions } from "./admin-ask.js";
-import { RUN_KEY } from "./fresh-run.mjs";
+import { RUN_KEY, openStandupRoom } from "./fresh-run.mjs";
 import { brandGlyph, brandKinds } from "./brand-glyph.js";
 import { initTour } from "./tour.js";
 
@@ -86,6 +86,26 @@ const roomURL = id => `/?${new URLSearchParams(demo ? { room: id, demoRun: demoI
 const library = meetingLibrary({ request, workspacePath, run, notify, openMeetings, roomURL });
 const dashboard = workspaceDashboard({ request, workspacePath, run, notify, openRecord: library.openRecord, demo });
 const questions = demo ? workspaceQuestions({ demoId: () => demoId, openRecord: library.openRecord }) : null;
+const demoRoomLink = document.querySelector(".demo-room-link");
+let demoRoomId;
+let openingRoom = false;
+// A plain click on "Open demo room" begins a new standup. Opening the link another way, such as in a new tab,
+// still goes to the current run's room.
+demoRoomLink.addEventListener("click", event => {
+  if (!demo || !demoRoomId || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  event.preventDefault();
+  if (openingRoom) return;
+  openingRoom = true;
+  const request = async (path, options) => {
+    const response = await fetch(path, options);
+    if (!response.ok) throw Object.assign(new Error("Couldn’t open a new demo room."), { status: response.status });
+    return response.json();
+  };
+  const storage = { setItem: (key, value) => localStorage.setItem(key, value) };
+  openStandupRoom({ run: demoId, roomId: demoRoomId, request, storage, navigate: url => location.assign(url) })
+    .catch(() => location.assign(demoRoomLink.href))
+    .finally(() => { openingRoom = false; });
+});
 if (demo) {
   byId("integrations-title").nextElementSibling.textContent = "Sabha AI can look up and create tickets in the integrations you leave on.";
   byId("connector-list").nextElementSibling.textContent = "Switch one off and Sabha AI loses its tools in the meeting room. Try it, then ask for a ticket.";
@@ -268,7 +288,8 @@ async function loadSession() {
     workspacePicker.replaceChildren(new Option(workspace.name, workspace.id));
     current = { settings: workspace.settings, connectors: [] };
     renderOverview();
-    document.querySelector(".demo-room-link").href = roomURL(workspace.room_id);
+    demoRoomId = workspace.room_id;
+    demoRoomLink.href = roomURL(workspace.room_id);
     await loadWorkspace();
     byId("workspace-nav").hidden = false;
     byId("toolbar-panel").hidden = false;
