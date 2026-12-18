@@ -35,7 +35,6 @@ See [the voice architecture research](voice-architecture-research.md) for the co
 - [x] Keep the browser mic active during playback. Verified that a fixture microphone stopped Chromium output and its utterance reached the room transcript. Live echo and interruption timing remain a separate check.
 - [ ] Configure proactive review intervals and recipients per workspace. The proof uses a server environment flag and publishes to the original room's Follow-ups panel.
 - [x] Publish an evidence-linked follow-up when all tracked prerequisites clear. Verified no early message, one delivery under concurrent retry, suppression when a prerequisite is reopened, and workspace isolation in SQLite and Postgres.
-- [x] Provide an audition command for Zarina, Simran, Roopa, and an optional Hinglish persona. Verify comparable requests, pace and temperature controls, and overwrite protection with mocked Sarvam. Live listening is pending.
 - [x] Use Sabha AI’s feminine persona and Zarina's Sarvam voice by default. Verify that an OpenAI key alone cannot enable voice under the default provider settings.
 - [x] Route a routine facilitator update and extract its blocker with one structured model request. Verify the next speaker is called without repeating the update, invented blocker excerpts are discarded, and addressed actions still use the tool loop. Measure the acoustic improvement with live Sarvam and a physical microphone.
 - [x] Verify the browser meeting modes with typed turns. Facilitator opens from confirmed attendance, calls on participants, advances after silence, and leaves missing updates open. Transcribe saves notes without posting a reply. The silence scheduler was verified through room API events.
@@ -74,7 +73,7 @@ See [the voice architecture research](voice-architecture-research.md) for the co
 - [x] Store workspace-scoped Teams invitations with a validated join link and local-time display.
 - [ ] Verify visible Teams attendance and transcript ingestion before linking an Outlook calendar or acting on meeting chat mentions. Follow the [Teams pilot plan](teams-pilot.md).
 - [ ] Apply workspace preferences and approved connector policies to the meeting runtime. Use a tenant-bound executor and credential references managed outside the browser.
-- [ ] Pass the voice latency, interruption, ticket approval, and tenant-isolation gates in the [private beta plan](beta-release.md).
+- [ ] Pass voice latency (at most 1.8 s p50 and 3.0 s p95 from end of speech to first audible reply), interruption (output stops within 250 ms p95), and tenant-isolation gates before a shared beta.
 - [x] Rehearse the keyless launch demo in isolated Chromium. Both dependency choices worked with the meeting tab closed, the other task stayed blocked, and the link focused the original excerpt. Checked layout and accessible control names at 375 CSS px.
 - [x] Reuse the workspace dashboard for an isolated fictional launch. Verify seeded notes and tickets, run-scoped room access, and ticket readiness changing after a dashboard resolution.
 - [x] Use one readiness projection for the ticket list and answers. Verify invalid model replies fail safely, comparisons retain both tickets with their own evidence, and reopening a prerequisite during the model's lookup changes the answer.

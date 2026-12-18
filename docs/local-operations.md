@@ -68,23 +68,6 @@ Open `http://127.0.0.1:8001`. The first visit starts the tour. Select **Tour** t
 
 Only Sabha AI speaks by default. Rotate any key that has appeared in a chat, a log, or a shared screen.
 
-### Audition the room voice
-
-With `SARVAM_API_KEY` set, generate the same handoff, blocker question, and Hinglish line with Zarina, Simran, and Roopa. Add `--include-hinglish` to compare Simran's Hinglish persona. Pick an output directory with no previous audition files.
-
-```sh
-python3 -m sabha.voice_audition /tmp/sabha-voice-audition --include-hinglish
-```
-
-To try Simran at a slightly slower pace in the real meeting room, restart that server with these settings:
-
-```sh
-SARVAM_SPEAKER=simran_en_conversation SARVAM_TTS_PACE=0.95 \
-  SABHA_BLOCKER_FOLLOWUP_SECONDS=15 python3 -m uvicorn sabha.web:app --host 127.0.0.1 --port 8000
-```
-
-Sarvam's default pace is `1.0` and its default temperature is `0.6`. [Sarvam voice catalog](https://docs.sarvam.ai/api/api-guides-tutorials/text-to-speech/voices) · [Streaming speech settings](https://docs.sarvam.ai/api-reference/text-to-speech/convert-stream)
-
 ### Try proactive blocker follow-ups
 
 Start the room with the review interval set. Use the same shell where your configured agent API key is available.
@@ -98,16 +81,6 @@ SABHA_BLOCKER_FOLLOWUP_SECONDS=15 python3 -m uvicorn sabha.web:app --host 127.0.
 3. Copy the room address and close the tab. Leave Uvicorn running. After the review interval, reopen that same address and look in **Follow-ups**. **View in transcript** highlights the original utterance.
 
 The server saves the in-app message while the tab is closed. It catches up after a restart with the same database and follow-ups enabled. Before the deadline, an explicit update that clears the same blocker or marking it resolved on the workspace dashboard suppresses the follow-up. Unset the interval or set it to `0` to disable the worker.
-
-## Build order
-
-See the [architecture and Mermaid diagrams](architecture.md) for how the current build works, the [design checklist](design-checklist.md) for pending requirements, and the [private beta plan](beta-release.md) for verified workflows and release gates.
-
-1. Prove Teams join, speaker-labeled transcript delivery, and a fixed acknowledgement in meeting chat. Test one audible line independently.
-2. Build a browser room with two sample discussion topics and typed input. Prove request, clarification, draft, approval, and wrap-up using a demo issue board.
-3. Connect the standup skill to the browser room with explicit start and stop, participant turns, blocker capture, and a wrap-up. Use typed requests to compare model behavior on the same inputs.
-4. Verify hands-free browser standups on a real microphone, including a thinking pause and a second update without touching the microphone controls. Connect Teams if the transport test passes and verify spoken invocation there too.
-5. Add second-meeting blocker follow-up. Add decision documents and editable diagrams once the core workflows are reliable.
 
 ## Project history
 

@@ -61,10 +61,6 @@ Open [the browser room](http://127.0.0.1:8000). The product workspace dashboard 
 
 Configure the Postgres control plane and issue a workspace access code using the [admin setup](docs/local-operations.md#open-the-local-workspace-admin).
 
-### Audition the room voice
-
-Generate the same meeting lines with multiple Sarvam voices using the [voice audition command](docs/local-operations.md#audition-the-room-voice).
-
 ## Verify the build
 
 ```sh
