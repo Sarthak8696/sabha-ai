@@ -35,7 +35,6 @@ DEFAULT_MODEL = "gpt-realtime-2.1"
 DEFAULT_VOICE = "marin"
 DEFAULT_SECONDS = 120
 DEFAULT_ROOM_SECONDS = 300  # a standup takes longer than a question
-DEFAULT_SESSIONS_PER_RUN = 3
 DEFAULT_DAILY_UNITS = 300   # the day's allowance when SABHA_DEMO_VOICE_DAILY_LIMIT is not set: 30 sessions
 TRANSCRIPTION_MODEL = "gpt-4o-mini-transcribe"
 # How loud speech must be before the provider counts it, from 0 to 1. Its default of 0.5 lets a small noise cut
@@ -69,7 +68,7 @@ class RealtimeSettings:
     voice: str
     seconds: int
     room_seconds: int
-    sessions_per_run: int
+    sessions_per_run: int | None   # None: a run may start as many sessions as it likes; the day's units still apply
     vad_threshold: float = DEFAULT_VAD_THRESHOLD
 
 
@@ -113,7 +112,7 @@ def realtime_settings(environ=None):
         voice=_name(environ, "SABHA_REALTIME_VOICE", DEFAULT_VOICE),
         seconds=_whole_number(environ, "SABHA_REALTIME_SESSION_SECONDS", DEFAULT_SECONDS, 1, 600),
         room_seconds=_whole_number(environ, "SABHA_REALTIME_ROOM_SECONDS", DEFAULT_ROOM_SECONDS, 1, 900),
-        sessions_per_run=_whole_number(environ, "SABHA_REALTIME_SESSIONS_PER_RUN", DEFAULT_SESSIONS_PER_RUN, 1, 20),
+        sessions_per_run=_whole_number(environ, "SABHA_REALTIME_SESSIONS_PER_RUN", None, 1, 20),
         vad_threshold=_threshold(environ, "SABHA_REALTIME_VAD_THRESHOLD", DEFAULT_VAD_THRESHOLD),
     )
 
@@ -213,7 +212,7 @@ def _reserve_session(store, room_id, daily_limit, sessions_per_run, kind, second
     table = store.table("demo_realtime_calls")
     with store.turn(room_id) as room:
         count, = room.execute(f"SELECT COUNT(*) FROM {table} WHERE room_id = ?", (room_id,)).fetchone()
-        if count >= sessions_per_run:
+        if sessions_per_run is not None and count >= sessions_per_run:
             raise HTTPException(429, f"This demo run has used all {sessions_per_run} of its realtime voice sessions.",
                                 headers=LIMIT_RUN)
         _reserve_provider_starts(room, daily_limit, session_units(seconds))

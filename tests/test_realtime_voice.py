@@ -39,6 +39,15 @@ class TurnDetectionTests(unittest.TestCase):
                 realtime_settings({"SABHA_REALTIME_VAD_THRESHOLD": bad})
 
 
+class SessionCapSettingTests(unittest.TestCase):
+    def test_a_run_has_no_cap_on_its_sessions_unless_one_is_set(self):
+        self.assertIsNone(realtime_settings({}).sessions_per_run)
+        self.assertEqual(realtime_settings({"SABHA_REALTIME_SESSIONS_PER_RUN": "2"}).sessions_per_run, 2)
+        for bad in ("0", "21", "many"):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "SABHA_REALTIME_SESSIONS_PER_RUN"):
+                realtime_settings({"SABHA_REALTIME_SESSIONS_PER_RUN": bad})
+
+
 class RealtimeVoiceTests(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -162,7 +171,15 @@ class RealtimeVoiceTests(unittest.TestCase):
                 self.assertEqual(client.post(run + "/realtime", content=OFFER, headers=SDP).status_code, 200)
             self.assertEqual(client.post(run + "/realtime", content=OFFER, headers=SDP).status_code, 429)
 
-    def test_each_run_gets_a_few_sessions(self):
+    def test_a_run_can_start_as_many_sessions_as_it_likes_when_no_cap_is_set(self):
+        with patch.dict("os.environ"), self.client() as client:
+            os.environ.pop("SABHA_REALTIME_SESSIONS_PER_RUN", None)
+            run = self.new_run(client)
+            for _ in range(6):   # the old cap was 3
+                self.assertEqual(client.post(run + "/realtime", content=OFFER, headers=SDP).status_code, 200)
+        self.assertEqual(len(self.calls), 6)
+
+    def test_an_operator_can_still_cap_the_sessions_of_a_run(self):
         with patch.dict("os.environ", {"SABHA_REALTIME_SESSIONS_PER_RUN": "2"}), self.client() as client:
             run = self.new_run(client)
             for _ in range(2):
