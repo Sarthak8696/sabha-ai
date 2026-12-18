@@ -10,12 +10,33 @@ from urllib.error import HTTPError
 from fastapi.testclient import TestClient
 
 from sabha.demo import create_demo_app
+from sabha.realtime_voice import build_session, realtime_settings
 from sabha.storage.rooms import RoomStore
 
 OFFER = ("v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n"
          "m=audio 9 UDP/TLS/RTP/SAVPF 111\r\nc=IN IP4 0.0.0.0\r\n")
 ANSWER = "v=0\r\no=- 2 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n"
 SDP = {"Content-Type": "application/sdp"}
+
+
+class TurnDetectionTests(unittest.TestCase):
+    """A small noise must not cut Sabha off, so speech has to be louder than the provider's default before it counts."""
+
+    def turn_detection(self, **environ):
+        return build_session(realtime_settings(environ), "Be brief.", [])["audio"]["input"]["turn_detection"]
+
+    def test_speech_must_clear_a_higher_bar_than_the_providers_default(self):
+        detection = self.turn_detection()
+        self.assertEqual(detection["type"], "server_vad")
+        self.assertGreater(detection["threshold"], 0.5)     # the provider's default
+        self.assertGreaterEqual(detection["silence_duration_ms"], 600)
+        self.assertTrue(detection["create_response"] and detection["interrupt_response"])
+
+    def test_the_bar_can_be_tuned_from_the_environment_and_bad_values_are_refused(self):
+        self.assertEqual(self.turn_detection(SABHA_REALTIME_VAD_THRESHOLD="0.85")["threshold"], 0.85)
+        for bad in ("0", "1", "1.5", "-0.2", "loud", "nan"):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "SABHA_REALTIME_VAD_THRESHOLD"):
+                realtime_settings({"SABHA_REALTIME_VAD_THRESHOLD": bad})
 
 
 class RealtimeVoiceTests(unittest.TestCase):

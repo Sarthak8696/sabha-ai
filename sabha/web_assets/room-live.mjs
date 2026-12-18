@@ -11,6 +11,7 @@ const TOOL_LIMIT = 40;           // per call; the server holds its own, higher, 
 const TRANSCRIPT_WAIT_MS = 2500; // how long a tool call waits for the words that led to it
 const ANSWER_WAIT_MS = 1500;     // how long Sabha's saved line waits for the words it answers
 const REPLY_WAIT_MS = 3000;      // how long the model counts as about to answer after it was told something
+const IDLE_WAIT_MS = 15000;      // how long a teammate waits for Sabha to stop talking before going ahead anyway
 const AGENT = "Sabha AI";
 const MESSAGES = {
   failed: "That didn’t work just now. Tell them so in one short sentence and carry on.",
@@ -77,6 +78,11 @@ export function createRoomLive({ base, participantId, name, env, handlers = {} }
   // Between being told something and starting to answer the model looks idle, and the page must not take that for
   // a gap in which a teammate can speak. A model that never answers does not hold the meeting up for long.
   const shown = () => (waiting && activity === "idle" ? "thinking" : activity);
+  const idleWaiters = new Set();
+  const report = () => {
+    handlers.onActivity?.(shown());
+    if (shown() === "idle") for (const release of [...idleWaiters]) release();
+  };
   const settle = () => {
     waiting = false;
     env.clearTimeout(waitTimer);
@@ -86,7 +92,7 @@ export function createRoomLive({ base, participantId, name, env, handlers = {} }
     env.clearTimeout(waitTimer);
     waitTimer = env.setTimeout(() => {
       waiting = false;
-      handlers.onActivity?.(shown());
+      report();
     }, REPLY_WAIT_MS);
     handlers.onActivity?.(shown());
   };
@@ -104,7 +110,7 @@ export function createRoomLive({ base, participantId, name, env, handlers = {} }
       onActivity: state => {
         activity = state;
         if (state !== "idle") settle();
-        handlers.onActivity?.(shown());
+        report();
       },
       onUserText: (turn, text) => {
         if (!text) return;
@@ -125,7 +131,7 @@ export function createRoomLive({ base, participantId, name, env, handlers = {} }
       onEnded: reason => {
         settle();
         activity = "idle";
-        handlers.onActivity?.("idle");
+        report();
         handlers.onEnded?.(reason);
       },
     },
@@ -163,6 +169,21 @@ export function createRoomLive({ base, participantId, name, env, handlers = {} }
       call.setMuted(value);
     },
     setHeld: value => call.setHeld(value),
+
+    // Resolves once the call is idle, so that a teammate's audio never starts on top of Sabha's. It stops waiting
+    // after a while, so a call that never goes quiet cannot hold the meeting up for good.
+    whenIdle(ms = IDLE_WAIT_MS) {
+      if (!call.active || shown() === "idle") return Promise.resolve();
+      return new Promise(resolve => {
+        const release = () => {
+          idleWaiters.delete(release);
+          env.clearTimeout(timer);
+          resolve();
+        };
+        const timer = env.setTimeout(release, ms);
+        idleWaiters.add(release);
+      });
+    },
 
     // A teammate holds the floor: the server writes and saves their line, once everything before it is saved.
     async teammateLine(teammateId, eventId) {

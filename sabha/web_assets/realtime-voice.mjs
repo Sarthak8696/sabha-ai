@@ -58,7 +58,8 @@ export class RealtimeConversation {
     this.nextId = 1;
     this.toolCount = 0;
     this.state = "idle";
-    this.playback = false;
+    this.playback = false;       // the provider reports when its audio starts and stops
+    this.audioPlaying = false;   // its audio is playing now, which can outlast the reply that made it
   }
 
   // What the call is doing right now, for the page to show: idle, listening, thinking or speaking.
@@ -135,11 +136,13 @@ export class RealtimeConversation {
         break;
       case "output_audio_buffer.started":
         this.playback = true;
+        this.audioPlaying = true;
         this.setState("speaking");
         break;
       case "output_audio_buffer.stopped":
       case "output_audio_buffer.cleared":
         this.playback = true;
+        this.audioPlaying = false;
         if (this.state === "speaking") this.setState("idle");   // after an interruption it is already listening
         break;
       case "input_audio_buffer.committed":
@@ -178,11 +181,12 @@ export class RealtimeConversation {
         const turn = this.responses.get(event.response?.id) ?? this.current;
         const calls = toolCalls(event);
         if (calls.length) {
-          this.setState("thinking");
+          // The words are all generated, but they may still be playing: she is not only thinking while she is audible.
+          this.setState(this.audioPlaying ? "speaking" : "thinking");
           await this.answer(calls, turn);
         } else {
           if (turn && !turn.closed) this.finish(turn);
-          if (!this.playback || this.state === "thinking") this.setState("idle");
+          if (!this.playback || (this.state === "thinking" && !this.audioPlaying)) this.setState("idle");
           if (this.replyQueued && this.inFlight === 0) {
             this.replyQueued = false;
             this.send({ type: "response.create" });

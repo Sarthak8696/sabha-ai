@@ -235,6 +235,39 @@ test("the model counts as busy from the moment it is told something until it sta
   assert.equal(room.live.activity, "speaking");
 });
 
+test("a teammate is let through only once the call is idle, so nobody talks over Sabha", async () => {
+  const room = await connected();
+  room.log.timers.at(-1)[0]();                                           // the opening was never answered: not waiting
+  await room.live.whenIdle();                                            // idle already: no wait at all
+
+  await room.events([{ type: "response.created", response: { id: "r1" } }, { type: "response.output_audio_transcript.delta", response_id: "r1", delta: "Welcome." }]);
+  assert.equal(room.live.activity, "speaking");
+  let released = false;
+  const waiting = room.live.whenIdle().then(() => { released = true; });
+  await tick();
+  assert.equal(released, false);                                         // she is still talking
+  await room.events([{ type: "output_audio_buffer.stopped" }]);
+  await waiting;
+  assert.equal(released, true);
+});
+
+test("waiting for the call to be idle gives up after a while, and ends when the call does", async () => {
+  const room = await connected();
+  await room.events([{ type: "response.created", response: { id: "r1" } }, { type: "response.output_audio_transcript.delta", response_id: "r1", delta: "Welcome." }]);
+  let released = 0;
+  const first = room.live.whenIdle().then(() => { released += 1; });
+  const [giveUp, ms] = room.log.timers.at(-1);
+  assert.equal(ms, 15000);
+  giveUp();                                                              // she never stops: the teammate goes ahead
+  await first;
+  assert.equal(released, 1);
+
+  const second = room.live.whenIdle().then(() => { released += 1; });
+  room.live.stop();                                                      // hanging up releases whoever is waiting
+  await second;
+  assert.equal(released, 2);
+});
+
 test("a call that ends while a teammate is being read says nothing to a model that is gone", async () => {
   const room = await connected();
   const hearing = room.live.hear("Priya", "Done.");

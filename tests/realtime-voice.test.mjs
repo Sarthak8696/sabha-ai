@@ -275,6 +275,20 @@ test("a tool lookup keeps it thinking, and interrupting while it speaks returns 
   assert.equal(activity(seen).at(-1), "listening");
 });
 
+test("a reply that ends in a tool call is still speaking while its audio plays, and idle only once the audio has stopped", async () => {
+  const { talk, seen } = conversation();
+  await talk.handle({ type: "output_audio_buffer.started" });
+  await talk.handle({ type: "response.created", response: { id: "r1" } });
+  await talk.handle({ type: "response.output_audio_transcript.delta", response_id: "r1", delta: "Priya, you are up." });
+  await talk.handle(done(call("c1", "search_workspace", { query: "a" })));   // generation is over, the audio is not
+  assert.equal(activity(seen).at(-1), "speaking");
+  await talk.handle({ type: "response.created", response: { id: "r2" } });
+  await talk.handle({ type: "response.done", response: { id: "r2", status: "completed", output: [{ type: "message" }] } });
+  assert.equal(activity(seen).at(-1), "speaking");   // a follow-up with no audio of its own must not end her turn early
+  await talk.handle({ type: "output_audio_buffer.stopped" });
+  assert.equal(activity(seen).at(-1), "idle");
+});
+
 test("without playback events, a finished answer returns to idle; with them, it waits for the audio to stop", async () => {
   const bare = conversation();
   await bare.talk.handle({ type: "response.created", response: { id: "r1" } });

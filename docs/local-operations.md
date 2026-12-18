@@ -61,6 +61,7 @@ Open `http://127.0.0.1:8001`. The first visit starts the tour. Select **Tour** t
 | `SABHA_DEMO_TICKET_LIMIT` | Tickets one run may create. The default is 10. |
 | `SABHA_DEMO_VOICE_DAILY_LIMIT` | Optional deployment-wide cap on the same units. |
 | `OPENAI_API_KEY` with `SABHA_DEMO_REALTIME` unset | Turns on live voice in Ask Sabha AI and in the demo meeting room: a call screen with a mic and hang-up, and the chat as a slide-over transcript. In the room, Sabha AI runs the standup by voice. Set `SABHA_DEMO_REALTIME=0` to turn it off and use the Sarvam microphone instead. |
+| `SABHA_REALTIME_VAD_THRESHOLD` | How loud speech must be before the live call counts it, above 0 and below 1. The default is 0.7; the provider's own default of 0.5 lets small background noises cut Sabha off. Raise it in a noisy room, lower it if the call misses quiet speech. |
 | `SABHA_REALTIME_MODEL`, `SABHA_REALTIME_VOICE` | The live voice model (default `gpt-realtime-2.1`) and voice (default `marin`). |
 | `SABHA_REALTIME_SESSION_SECONDS`, `SABHA_REALTIME_ROOM_SECONDS` | How long one live session may last in Ask Sabha AI (default 120, limit 600) and in the meeting room (default 300, limit 900). |
 | `SABHA_REALTIME_SESSIONS_PER_RUN` | Live sessions one run may start, Ask and the room together. The default is 3. A session costs one unit of `SABHA_DEMO_VOICE_DAILY_LIMIT` for every 12 seconds it may last, so 10 for an Ask session and 25 for a room session. The daily limit defaults to 300 for live voice when it is not set. |

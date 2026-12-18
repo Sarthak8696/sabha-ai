@@ -209,8 +209,12 @@ async function takeLiveTeammateTurn({ participantId, key }) {
       // A teammate with a voice is played through the page, with the microphone held so the call does not hear it.
       const voiced = (next.voiced_participants ?? []).includes(participantId);
       if (voiced) {
-        call.setHeld(true);
-        try { await playReply(entry); } finally { call.setHeld(false); }
+        // Fetching the line took time, and Sabha may have started talking in it: wait until she has stopped.
+        await call.whenIdle();
+        if (call.active) {
+          call.setHeld(true);
+          try { await playReply(entry); } finally { call.setHeld(false); }
+        }
       }
       await call.hear(name, entry.body, { read: !voiced });
     }

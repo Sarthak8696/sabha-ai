@@ -38,6 +38,10 @@ DEFAULT_ROOM_SECONDS = 300  # a standup takes longer than a question
 DEFAULT_SESSIONS_PER_RUN = 3
 DEFAULT_DAILY_UNITS = 300   # the day's allowance when SABHA_DEMO_VOICE_DAILY_LIMIT is not set: 30 sessions
 TRANSCRIPTION_MODEL = "gpt-4o-mini-transcribe"
+# How loud speech must be before the provider counts it, from 0 to 1. Its default of 0.5 lets a small noise cut
+# Sabha off mid-sentence, so the call asks for more, and a pause has to last a little longer to end a turn.
+DEFAULT_VAD_THRESHOLD = 0.7
+VAD_SILENCE_MS = 700
 UNIT_SECONDS = 12           # a session uses one daily provider unit per twelve seconds it may run: ten per two minutes
 HANGUP_GRACE_SECONDS = 15   # how long past its time a session may run before the server hangs up
 MAX_OFFER_BYTES = 32_768
@@ -66,6 +70,7 @@ class RealtimeSettings:
     seconds: int
     room_seconds: int
     sessions_per_run: int
+    vad_threshold: float = DEFAULT_VAD_THRESHOLD
 
 
 def _whole_number(environ, name, default, low, high):
@@ -78,6 +83,19 @@ def _whole_number(environ, name, default, low, high):
         number = low - 1
     if not low <= number <= high:
         raise ValueError(f"Set {name} to a whole number from {low} to {high}.")
+    return number
+
+
+def _threshold(environ, name, default):
+    value = environ.get(name)
+    if value is None:
+        return default
+    try:
+        number = float(value)
+    except ValueError:
+        number = 0.0
+    if not 0 < number < 1:   # also refuses nan, which compares false to everything
+        raise ValueError(f"Set {name} to a number above 0 and below 1, such as {default}.")
     return number
 
 
@@ -96,6 +114,7 @@ def realtime_settings(environ=None):
         seconds=_whole_number(environ, "SABHA_REALTIME_SESSION_SECONDS", DEFAULT_SECONDS, 1, 600),
         room_seconds=_whole_number(environ, "SABHA_REALTIME_ROOM_SECONDS", DEFAULT_ROOM_SECONDS, 1, 900),
         sessions_per_run=_whole_number(environ, "SABHA_REALTIME_SESSIONS_PER_RUN", DEFAULT_SESSIONS_PER_RUN, 1, 20),
+        vad_threshold=_threshold(environ, "SABHA_REALTIME_VAD_THRESHOLD", DEFAULT_VAD_THRESHOLD),
     )
 
 
@@ -129,7 +148,12 @@ def build_session(settings, instructions, tools):
         "tools": [{"type": "function", **tool.definition()["function"]} for tool in tools],
         "tool_choice": "auto",
         "audio": {
-            "input": {"transcription": {"model": TRANSCRIPTION_MODEL}, "turn_detection": {"type": "semantic_vad"}},
+            "input": {
+                "transcription": {"model": TRANSCRIPTION_MODEL},
+                "turn_detection": {"type": "server_vad", "threshold": settings.vad_threshold, "prefix_padding_ms": 300,
+                                   "silence_duration_ms": VAD_SILENCE_MS, "create_response": True,
+                                   "interrupt_response": True},
+            },
             "output": {"voice": settings.voice},
         },
     }
