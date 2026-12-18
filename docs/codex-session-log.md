@@ -4,7 +4,7 @@ Add one row for every Codex session that changes or reviews this repository. Fil
 
 | Date | Task | Surface and version | Model | Reasoning effort | Why this setting | Commits or output | Verification |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| | | | | | | | |
+| 2026-12-18 | Verify documentation links and hosted build | Desktop | `gpt-6.2-sol` | unknown | Release verification | [Development evidence](development-evidence.md#verification) | 216 Python tests with Postgres, 84 JavaScript tests, anonymous HTTPS dashboard and cited audio reply checks passed. |
 
 Notes for each row:
 

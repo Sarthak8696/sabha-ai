@@ -21,7 +21,7 @@ The first release corrected the response when the model returned the exact task 
 | Change one workspace | Resolving `PLAT-71` changes the Checkout ticket to **Ready to verify**. A different run cannot read or write that room or replay its speech. [Demo scope tests](../tests/test_demo_voice.py#L67) |
 | Wait for every prerequisite | The publisher waits for unresolved prerequisites, preserves transcript evidence, and produces one delivery across concurrent ticks and a restart. [Dependency tests](../tests/test_dependency_followups.py#L39) |
 | Publish without a client | The worker produces a persisted follow-up after restart before any browser request arrives. A resolved blocker stays quiet. [Worker tests](../tests/test_proactive_followups.py#L105) |
-| Run the workflow | The seeded workflow first shipped in [v0.1.0](https://github.com/Sarthak8696/sabha-ai/releases/tag/v0.1.0). Use the [v0.2.0 source snapshot](https://github.com/Sarthak8696/sabha-ai/tree/v0.2.0) with the [setup instructions](runnable-release.md) to reproduce the checks. |
+| Run the workflow | Open the [live workspace](https://sabha-ai-production.up.railway.app/) or use the current repository with the [setup instructions](runnable-release.md) to reproduce the checks. |
 
 ## Development lifecycle
 
@@ -58,6 +58,7 @@ The first release corrected the response when the model returned the exact task 
 - **Browser.** In isolated Chromium sessions, Resolve and Reopen updated the Checkout ticket at once, a follow-up was saved after the meeting tab closed and each source link opened its transcript excerpt, and the layout fit at 375 CSS px. A fixture microphone stopped playback 121 ms after an interruption began and the interruption reached the transcript.
 - **Live voice.** The server, the page's ordering and recovery logic, and the real page were checked with a fake provider and a scripted fake call. A real call was also tried by hand in the meeting room, and the microphone and call worked.
 - **Hosted demo.** Two fresh runs on the public HTTPS demo loaded separate fictional workspaces and the private workspace API returned 404. Resolving Staging access with no meeting client connected produced one follow-up, moved Checkout to **Ready to verify**, and left Payments blocked.
+- **December 18 verification.** All 216 Python tests passed with an isolated Postgres database and all 84 JavaScript tests passed. The hosted dashboard, tour and live voice client files matched the repository. A fresh hosted workspace answered a Checkout status question with ticket citations and returned an MPEG audio reply over HTTPS.
 
 ## Known limits
 
