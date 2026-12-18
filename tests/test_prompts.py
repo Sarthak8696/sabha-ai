@@ -2,7 +2,7 @@
 
 import unittest
 
-from sabha.agent import Tool, schema
+from sabha.agent import ROLE, Tool, schema
 from sabha.prompts import SILENT, is_silent, room_prompt, spoken, teammate_prompt
 
 
@@ -116,3 +116,31 @@ class TeammatePromptTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RoleTests(unittest.TestCase):
+    """Every prompt Sabha runs on opens by saying who she is, what she was made for and what she helps with."""
+
+    def test_the_role_names_the_jobs_she_was_made_for(self):
+        text = ROLE.casefold()
+        for needed in ("sabha ai", "she/her", "facilitat", "standup", "blocker", "decision", "ticket", "meeting history"):
+            self.assertIn(needed, text)
+
+    def test_the_role_says_where_her_help_stops(self):
+        self.assertIn("only", ROLE.casefold())
+
+    def test_the_room_prompts_open_with_the_role(self):
+        for mode in ("facilitator", "transcribe"):
+            self.assertTrue(room_prompt(mode, [], dict(FACTS, mode=mode)).startswith(ROLE), mode)
+
+    def test_the_live_room_prompt_opens_with_the_role(self):
+        from sabha.room_realtime import live_instructions
+        prompt = live_instructions([], FACTS, {"name": "Alex"})
+        self.assertTrue(prompt.startswith(ROLE))
+
+    def test_the_ask_prompts_include_the_role(self):
+        from sabha.demo_answers import COMPOSE
+        from sabha.realtime_voice import RealtimeSettings, realtime_session
+        self.assertIn(ROLE, COMPOSE)
+        settings = RealtimeSettings(model="m", voice="v", seconds=120, room_seconds=300, sessions_per_run=3)
+        self.assertTrue(realtime_session(settings)["instructions"].startswith(ROLE))

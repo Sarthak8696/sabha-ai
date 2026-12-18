@@ -52,6 +52,12 @@ class AgentPromptingTests(unittest.TestCase):
         Agent(model, [OneTool("a")]).run(Context("room", "Priya"), "hello")
         self.assertIn("You are Sabha AI", model.requests[0][0][0]["content"])
 
+    def test_the_default_instructions_open_with_the_role(self):
+        from sabha.agent import ROLE
+        model = RecordingModel({"content": "ok"})
+        Agent(model, [OneTool("a")]).run(Context("room", "Priya"), "hello")
+        self.assertTrue(model.requests[0][0][0]["content"].startswith(ROLE))
+
     def test_a_tool_that_chokes_on_a_wrong_typed_argument_returns_an_error_result(self):
         calls = [{"id": "1", "type": "function", "function": {"name": "shout", "arguments": '{"text": null}'}}]
         model = RecordingModel({"tool_calls": calls}, {"content": "Sorry, that failed."})

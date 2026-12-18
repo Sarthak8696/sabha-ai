@@ -24,6 +24,7 @@ from fastapi import APIRouter, HTTPException, Request as HttpRequest, Response
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict
 
+from sabha.agent import ROLE
 from sabha.demo_answers import INSTRUCTIONS, WorkspaceRecords
 from sabha.demo_voice import _reserve_provider_starts
 
@@ -135,7 +136,7 @@ def build_session(settings, instructions, tools):
 
 
 def realtime_session(settings):
-    return build_session(settings, INSTRUCTIONS + STYLE, WorkspaceRecords(lambda: None).tools())
+    return build_session(settings, ROLE + "\n" + INSTRUCTIONS + STYLE, WorkspaceRecords(lambda: None).tools())
 
 
 def _multipart(boundary, parts):

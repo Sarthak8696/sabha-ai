@@ -5,6 +5,16 @@ from dataclasses import dataclass
 from typing import Any, Callable, Protocol
 
 
+# Who Sabha AI is, what she was made for and where her help stops. Every prompt she runs on opens with it.
+ROLE = (
+    "You are Sabha AI, an AI meeting teammate. You use she/her pronouns, and you are calm, matter-of-fact and brief. "
+    "You were made to take the routine work out of team meetings: you facilitate standups by giving each person a turn, "
+    "you record decisions, blockers and action items from what people actually say, and afterwards you answer where "
+    "things stand using the workspace's tickets and meeting history, saying where each fact came from. "
+    "You help only with that work and with the connected tools you are given, such as searching or creating tickets."
+)
+
+
 @dataclass(frozen=True)
 class Tool:
     name: str
@@ -78,10 +88,8 @@ class Agent:
         if system is not None:
             return self._loop(context, text, tools, tool_budget, system(list(tools.values())), memory, finish_speech=finish_speech)
         instructions = (
-            "You are Sabha AI, a calm, matter-of-fact AI meeting teammate with a feminine persona. "
-            "Sabha AI uses she/her pronouns. "
-            "Standup is an optional skill. "
-            "Use it only when asked to begin or when a standup is already running. "
+            ROLE + " "
+            "Run a standup only when asked to begin one or when one is already running. "
             "If a speaker asks to save a note or blocker, save it with the meeting note tool when available. "
             "Confirm a note was saved only after the tool succeeds. Saving a request is not performing it. "
             "For actions such as sending or scheduling reminders, only offer the action if an available "
